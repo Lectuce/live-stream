@@ -27,9 +27,9 @@ stream_list:
 
 danmaku:
   delivery:
-    batching: false
-    compression: false
-    fair_scheduling: false
+    batching: true
+    compression: true
+    fair_scheduling: true
     window_ms: 10
     max_messages: 16
     max_bytes: 16384
