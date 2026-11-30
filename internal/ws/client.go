@@ -486,147 +486,151 @@ func (c *Client) readPump() {
 	}
 }
 
-func (c *Client) writePump() {
-	defer func() {
-		c.closeConnection()
-		c.signalUnregister()
-	}()
-	ticker := time.NewTicker(pingPeriod)
-	defer ticker.Stop()
-	dataChannel := c.send
-	controlChannel := c.control
-	stateChannel := c.state
+// Sequential IDs are spread across the first 10–20 seconds, even when clients
+// connect at a regular rate. Subsequent heartbeats retain the 20 second period.
+func initialPingDelay(id uint64) time.Duration {
+	return pingPeriod/2 + time.Duration((id*2654435761)%uint64(pingPeriod/2))
+}
 
-	writePrepared := func(message *websocket.PreparedMessage, measureDataWrite bool) bool {
-		if err := c.conn.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
-			if !c.isClosing() {
-				log.Printf("websocket set write deadline failed: room_id=%d connection_id=%d err=%v", c.RoomID, c.connectionID, err)
-			}
-			return false
-		}
-		startedAt := time.Now()
-		err := c.conn.WritePreparedMessage(message)
-		if measureDataWrite {
-			c.hub.metrics.socketWriteDuration.observe(time.Since(startedAt))
-		}
-		if err != nil {
-			if !c.isClosing() {
-				log.Printf("websocket write failed: room_id=%d connection_id=%d err=%v", c.RoomID, c.connectionID, err)
-			}
-			return false
-		}
+func (c *Client) recordWriteError(err error) bool {
+	if err == nil {
 		return true
 	}
+	if !c.isClosing() {
+		c.hub.metrics.writeErrorsTotal.Add(1)
+		log.Printf("websocket write failed room_id=%d connection_id=%d: %v", c.RoomID, c.connectionID, err)
+	}
+	return false
+}
 
+// All data branches share deadline/error accounting and cursor advancement.
+func (c *Client) writePrepared(message *websocket.PreparedMessage, data bool) bool {
+	started := time.Now()
+	if data {
+		defer func() { c.hub.metrics.writeCycleDuration.observe(time.Since(started)) }()
+	}
+	err := c.conn.SetWriteDeadline(started.Add(writeWait))
+	if data {
+		c.hub.metrics.writeDeadlineDuration.observe(time.Since(started))
+	}
+	if err != nil {
+		return c.recordWriteError(err)
+	}
+	writeStarted := time.Now()
+	err = c.conn.WritePreparedMessage(message)
+	if data {
+		c.hub.metrics.socketWriteDuration.observe(time.Since(writeStarted))
+	}
+	return c.recordWriteError(err)
+}
+
+func (c *Client) writeData(frame outboundFrame) bool {
+	if !frame.enqueuedAt.IsZero() {
+		c.hub.metrics.clientQueueWaitDuration.observe(time.Since(frame.enqueuedAt))
+	}
+	if !c.writePrepared(frame.message, true) {
+		return false
+	}
+	if frame.roomSeq > 0 {
+		c.lastWrittenSeq.Store(frame.roomSeq)
+	}
+	return true
+}
+
+func (c *Client) writePump() {
+	defer func() { c.closeConnection(); c.signalUnregister() }()
+	heartbeat := time.NewTimer(initialPingDelay(c.connectionID))
+	defer heartbeat.Stop()
+	ping := func() bool {
+		if !c.recordWriteError(c.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait))) {
+			return false
+		}
+		heartbeat.Reset(pingPeriod)
+		return true
+	}
+	data, control, state := c.send, c.control, c.state
 	priorityBurst := 0
-	for dataChannel != nil || controlChannel != nil || stateChannel != nil {
+	for data != nil || control != nil || state != nil {
 		select {
-		case <-ticker.C:
-			if c.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait)) != nil {
+		case <-c.hub.ctx.Done():
+			return
+		case <-heartbeat.C:
+			if !ping() {
 				return
 			}
 		default:
 		}
 		if priorityBurst >= 8 {
 			select {
-			case frame, ok := <-dataChannel:
+			case frame, ok := <-data:
 				if !ok {
-					dataChannel = nil
-				} else {
-					c.hub.metrics.clientQueueWaitDuration.observe(time.Since(frame.enqueuedAt))
-					if !writePrepared(frame.message, true) {
-						return
-					}
-					c.lastWrittenSeq.Store(frame.roomSeq)
+					data = nil
+				} else if !c.writeData(frame) {
+					return
 				}
 			default:
 			}
 			priorityBurst = 0
 		}
-		priorityBurst++
-		// 控制消息不能排在数百条过期弹幕后等待。
-		if controlChannel != nil {
-			select {
-			case message, ok := <-controlChannel:
-				if !ok {
-					controlChannel = nil
-					continue
-				}
-				if !writePrepared(message, false) {
-					if !c.isClosing() {
-						c.hub.metrics.writeErrorsTotal.Add(1)
-					}
-					return
-				}
-				continue
-			default:
-			}
-		}
-		if stateChannel != nil {
-			select {
-			case message, ok := <-stateChannel:
-				if !ok {
-					stateChannel = nil
-					continue
-				}
-				if !writePrepared(message, false) {
-					if !c.isClosing() {
-						c.hub.metrics.writeErrorsTotal.Add(1)
-					}
-					return
-				}
-				continue
-			default:
-			}
-		}
-
 		select {
-		case message, ok := <-controlChannel:
+		case message, ok := <-control:
 			if !ok {
-				controlChannel = nil
-				continue
-			}
-			if !writePrepared(message, false) {
-				if !c.isClosing() {
-					c.hub.metrics.writeErrorsTotal.Add(1)
+				control = nil
+			} else {
+				if !c.writePrepared(message, false) {
+					return
 				}
-				return
+				priorityBurst++
 			}
-		case frame, ok := <-dataChannel:
+			continue
+		default:
+		}
+		select {
+		case message, ok := <-state:
 			if !ok {
-				dataChannel = nil
-				continue
-			}
-			if !frame.enqueuedAt.IsZero() {
-				c.hub.metrics.clientQueueWaitDuration.observe(time.Since(frame.enqueuedAt))
-			}
-			if !writePrepared(frame.message, true) {
-				if !c.isClosing() {
-					c.hub.metrics.writeErrorsTotal.Add(1)
+				state = nil
+			} else {
+				if !c.writePrepared(message, false) {
+					return
 				}
+				priorityBurst++
+			}
+			continue
+		default:
+		}
+		select {
+		case <-c.hub.ctx.Done():
+			return
+		case <-heartbeat.C:
+			if !ping() {
 				return
 			}
-			if frame.roomSeq > 0 {
-				c.lastWrittenSeq.Store(frame.roomSeq)
-			}
-		case message, ok := <-stateChannel:
+		case message, ok := <-control:
 			if !ok {
-				stateChannel = nil
-				continue
-			}
-			if !writePrepared(message, false) {
-				if !c.isClosing() {
-					c.hub.metrics.writeErrorsTotal.Add(1)
+				control = nil
+			} else {
+				if !c.writePrepared(message, false) {
+					return
 				}
-				return
+				priorityBurst++
 			}
-		case <-ticker.C:
-			if err := c.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait)); err != nil {
-				if !c.isClosing() {
-					c.hub.metrics.writeErrorsTotal.Add(1)
-					log.Printf("websocket ping failed: room_id=%d connection_id=%d err=%v", c.RoomID, c.connectionID, err)
+		case message, ok := <-state:
+			if !ok {
+				state = nil
+			} else {
+				if !c.writePrepared(message, false) {
+					return
 				}
-				return
+				priorityBurst++
+			}
+		case frame, ok := <-data:
+			if !ok {
+				data = nil
+			} else {
+				if !c.writeData(frame) {
+					return
+				}
+				priorityBurst = 0
 			}
 		}
 	}

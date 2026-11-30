@@ -258,6 +258,10 @@ scripts/seed-live-feed.sh         批量创建直播 Feed 测试数据
 - `/debug/pprof/`
 - `/debug/ws/metrics`
 - `/debug/kafka/realtime`
+- `/debug/mysql/metrics`：数据库连接池占用和等待统计。
+- `/debug/ws/handshake`：握手房间缓存命中、合并查询和数据库失败统计。
+
+握手缓存、写周期新指标和发送阶段 trace 的复测方法见 [弹幕压测说明](deploy/danmaku-load-test.md)。
 
 需要远程查看时使用 SSH 端口转发，不要把 6060 暴露到公网。
 

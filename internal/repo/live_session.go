@@ -39,6 +39,9 @@ func PrepareLive(ctx context.Context, roomID, owner uint64, title string) (*mode
 		}
 		return tx.Model(&room).Updates(map[string]any{"live_session_id": session.ID, "status": 0, "play_url": "", "room_title": title}).Error
 	})
+	if err == nil {
+		InvalidateHandshakeRoom(roomID)
+	}
 	return &session, err
 }
 
@@ -85,6 +88,9 @@ func ApplyLiveCallback(ctx context.Context, stream, client string, publish bool,
 		}
 		return endLive(tx, &room, &session)
 	})
+	if err == nil {
+		InvalidateHandshakeRoom(session.RoomID)
+	}
 	return &session, err
 }
 
@@ -123,5 +129,8 @@ func EndLive(ctx context.Context, roomID, owner uint64) (*model.LiveSession, err
 		}
 		return endLive(tx, &room, &s)
 	})
+	if err == nil {
+		InvalidateHandshakeRoom(roomID)
+	}
 	return &s, err
 }

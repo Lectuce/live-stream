@@ -9,9 +9,12 @@ import (
 	"net/http/pprof"
 	"time"
 
+	"encoding/json"
 	"github.com/gin-gonic/gin"
+	"live-stream/internal/dao"
 	"live-stream/internal/kafka"
 	"live-stream/internal/middleware"
+	"live-stream/internal/repo"
 	"live-stream/internal/rousters"
 	"live-stream/internal/ws"
 )
@@ -35,6 +38,11 @@ func newDiagnosticsServer(hub *ws.Hub) *http.Server {
 	mux.Handle("/debug/ws/metrics", hub.MetricsHandler())
 	mux.Handle("/debug/replay/metrics", middleware.ReplayMetricsHandler())
 	mux.Handle("/debug/kafka/realtime", kafka.RealtimeMetricsHandler())
+	mux.Handle("/debug/mysql/metrics", dao.MySQLMetricsHandler())
+	mux.HandleFunc("/debug/ws/handshake", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(repo.HandshakeRoomMetrics())
+	})
 	return &http.Server{Addr: "127.0.0.1:6060", Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 }
 

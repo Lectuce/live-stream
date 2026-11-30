@@ -491,8 +491,12 @@ func (h *Hub) broadcastRoomShard(room *Room, shard int, frame *websocket.Prepare
 	}
 	clients := room.snapshotShard(shard)
 
+	var enqueued uint64
 	for _, client := range clients {
-		h.enqueueClient(client, frame, roomSeq, hot)
+		enqueued += h.enqueueClientCount(client, frame, roomSeq, hot)
+	}
+	if enqueued > 0 {
+		h.metrics.deliveryEnqueuedTotal.Add(enqueued)
 	}
 }
 
@@ -530,6 +534,15 @@ func (h *Hub) enqueueClient(
 	roomSeq uint64,
 	hot bool,
 ) {
+	if count := h.enqueueClientCount(client, message, roomSeq, hot); count > 0 {
+		h.metrics.deliveryEnqueuedTotal.Add(count)
+	}
+}
+
+// Aggregate normal delivery counters once per shard. Exceptional counters keep
+// their existing per-client semantics.
+func (h *Hub) enqueueClientCount(client *Client, message *websocket.PreparedMessage, roomSeq uint64, hot bool) uint64 {
+	var enqueued uint64
 	result := client.trySendData(
 		message,
 		roomSeq,
@@ -538,14 +551,14 @@ func (h *Hub) enqueueClient(
 	)
 	switch result {
 	case enqueueOK:
-		h.metrics.deliveryEnqueuedTotal.Add(1)
+		enqueued = 1
 	case enqueueClosed:
 		// 注销流程已经负责清理已关闭的队列。
 	case enqueueDroppedOldest, enqueueFull:
 		h.metrics.queueFullTotal.Add(1)
 		if result == enqueueDroppedOldest {
 			h.metrics.droppedOldestTotal.Add(1)
-			h.metrics.deliveryEnqueuedTotal.Add(1)
+			enqueued = 1
 		}
 		notifyGap, disconnect := client.recordQueuePressure(
 			time.Now(),
@@ -566,4 +579,5 @@ func (h *Hub) enqueueClient(
 			h.requestClientClose(client, 4001, "resync_required")
 		}
 	}
+	return enqueued
 }

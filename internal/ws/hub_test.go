@@ -428,7 +428,10 @@ func TestWritePumpRecordsDataFrameDurations(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		snapshot := hub.MetricsSnapshot()
-		if snapshot.ClientQueueWaitDuration.Count == 1 && snapshot.SocketWriteDuration.Count == 1 {
+		if snapshot.ClientQueueWaitDuration.Count == 1 && snapshot.SocketWriteDuration.Count == 1 && snapshot.WriteCycleDuration.Count == 1 {
+			if snapshot.WriteDeadlineDuration.Count != 1 || snapshot.WriteCycleDuration.SumNanoseconds < snapshot.SocketWriteDuration.SumNanoseconds {
+				t.Fatal("full write cycle/deadline not recorded")
+			}
 			client.closeSend()
 			select {
 			case <-pumpDone:

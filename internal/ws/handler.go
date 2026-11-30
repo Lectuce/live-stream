@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"errors"
 	"live-stream/internal/auth"
 	"live-stream/internal/config"
 	"live-stream/internal/repo"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"gorm.io/gorm"
 )
 
 func checkOrigin(r *http.Request) bool {
@@ -62,11 +64,16 @@ func ServeWs(hub *Hub, c *gin.Context) {
 
 	}
 
-	room, err := repo.SelectRoomByRoomID(c, rid)
-	if err != nil || room == nil {
+	room, err := repo.SelectHandshakeRoom(c.Request.Context(), rid)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
 			"message": "房间不存在",
 		})
+		return
+	}
+	if err != nil {
+		c.Header("Retry-After", "1")
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"message": "房间查询暂不可用，请稍后重试"})
 		return
 	}
 

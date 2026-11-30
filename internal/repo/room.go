@@ -33,6 +33,7 @@ func DeleteRoom(ctx context.Context, room *model.Room) error {
 		return fmt.Errorf("fatal error delete room: %w", err)
 	}
 	if rowsaffected != 0 {
+		InvalidateHandshakeRoom(room.RoomID)
 		return nil
 	} else {
 		return fmt.Errorf("no record found, RoomID: %v", room.RoomID)

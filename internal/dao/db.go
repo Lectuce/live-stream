@@ -22,6 +22,11 @@ func Initdb() {
 	if err != nil {
 		panic(fmt.Errorf("unable to connect to mysql server, %v", err))
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		panic(fmt.Errorf("get mysql connection pool: %w", err))
+	}
+	configureMySQLPool(sqlDB, cfg.Mysql)
 
 	// if db.Migrator().HasTable(&model.Room{}) {
 	// 	if err := db.Migrator().DropTable(&model.Room{}); err != nil {

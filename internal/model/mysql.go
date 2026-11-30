@@ -8,12 +8,16 @@ import (
 )
 
 type MySQLConfig struct {
-	Host     string `yaml:"host" mapstructure:"host"`
-	Port     int    `yaml:"port" mapstructure:"port"`
-	User     string `yaml:"user" mapstructure:"user"`
-	Password string `yaml:"password" mapstructure:"password"`
-	DBName   string `yaml:"dbname" mapstructure:"dbname"`
-	Charset  string `yaml:"charset" mapstructure:"charset"`
+	MaxOpenConnections           int    `yaml:"max_open_connections" mapstructure:"max_open_connections"`
+	MaxIdleConnections           int    `yaml:"max_idle_connections" mapstructure:"max_idle_connections"`
+	ConnectionMaxLifetimeSeconds int    `yaml:"connection_max_lifetime_seconds" mapstructure:"connection_max_lifetime_seconds"`
+	ConnectionMaxIdleSeconds     int    `yaml:"connection_max_idle_seconds" mapstructure:"connection_max_idle_seconds"`
+	Host                         string `yaml:"host" mapstructure:"host"`
+	Port                         int    `yaml:"port" mapstructure:"port"`
+	User                         string `yaml:"user" mapstructure:"user"`
+	Password                     string `yaml:"password" mapstructure:"password"`
+	DBName                       string `yaml:"dbname" mapstructure:"dbname"`
+	Charset                      string `yaml:"charset" mapstructure:"charset"`
 }
 
 func (m *MySQLConfig) DSN() string {

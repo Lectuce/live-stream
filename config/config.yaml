@@ -1,4 +1,8 @@
 mysql:
+  max_open_connections: 32
+  max_idle_connections: 8
+  connection_max_lifetime_seconds: 600
+  connection_max_idle_seconds: 180
   user: live_stream
   password: "live_stream_dev"
   host: "127.0.0.1"

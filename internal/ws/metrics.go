@@ -45,6 +45,8 @@ func (h *durationHistogram) observe(duration time.Duration) {
 }
 
 type hubMetrics struct {
+	writeCycleDuration        durationHistogram
+	writeDeadlineDuration     durationHistogram
 	snapshotRebuilds          atomic.Uint64
 	enqueueWait               durationHistogram
 	closeQueued               atomic.Uint64
@@ -77,6 +79,8 @@ type durationHistogramSnapshot struct {
 }
 
 type MetricsSnapshot struct {
+	WriteCycleDuration        durationHistogramSnapshot `json:"ws_write_cycle_duration"`
+	WriteDeadlineDuration     durationHistogramSnapshot `json:"ws_write_deadline_duration"`
 	SnapshotRebuilds          uint64                    `json:"ws_snapshot_rebuild_total"`
 	EnqueueWait               durationHistogramSnapshot `json:"ws_fanout_enqueue_wait_duration"`
 	WorkerQueueDepth          []int                     `json:"ws_worker_queue_depth"`
@@ -119,9 +123,11 @@ func (h *Hub) MetricsSnapshot() MetricsSnapshot {
 		depth[i] = len(q)
 	}
 	return MetricsSnapshot{
-		SnapshotRebuilds: h.metrics.snapshotRebuilds.Load(),
-		EnqueueWait:      snapshotDurationHistogram(&h.metrics.enqueueWait),
-		WorkerQueueDepth: depth, CloseQueued: h.metrics.closeQueued.Load(), CloseOverflow: h.metrics.closeOverflow.Load(), StateBroadcasts: h.metrics.stateBroadcasts.Load(),
+		WriteCycleDuration:    snapshotDurationHistogram(&h.metrics.writeCycleDuration),
+		WriteDeadlineDuration: snapshotDurationHistogram(&h.metrics.writeDeadlineDuration),
+		SnapshotRebuilds:      h.metrics.snapshotRebuilds.Load(),
+		EnqueueWait:           snapshotDurationHistogram(&h.metrics.enqueueWait),
+		WorkerQueueDepth:      depth, CloseQueued: h.metrics.closeQueued.Load(), CloseOverflow: h.metrics.closeOverflow.Load(), StateBroadcasts: h.metrics.stateBroadcasts.Load(),
 		DispatchWait:              snapshotDurationHistogram(&h.metrics.dispatchWait),
 		Connections:               h.metrics.connections.Load(),
 		BroadcastMessagesTotal:    h.metrics.broadcastMessagesTotal.Load(),
