@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DanmakuRecovery } from './danmaku-recovery.ts';
+import { batchMessages, DanmakuRecovery } from './danmaku-recovery.ts';
+
+test('validates all batch items before handing off any messages', () => {
+ const a={room_id:3, type:'danma',message_id:'a',room_seq:12,content:'first'};
+ const b={...a,message_id:'b',room_seq:15};
+ const frame={room_id:3,messages:[a,b]};
+ assert.deepEqual(batchMessages(frame,3),[a,b]);
+ assert.throws(()=>batchMessages({...frame,messages:[a,{...b,room_id:4}]},3));
+ assert.throws(()=>batchMessages(frame,4));
+});
 
 const flush = async () => { for(let i=0;i<10;i++) await Promise.resolve(); };
 test('merges older hints without skipping unfinished pages', async t => {

@@ -35,7 +35,7 @@ func checkOrigin(r *http.Request) bool {
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
-	Subprotocols:    []string{"vite-live-stream-v1"},
+	Subprotocols:    []string{batchProtocol, "vite-live-stream-v1"},
 
 	CheckOrigin: checkOrigin,
 }
@@ -85,7 +85,9 @@ func ServeWs(hub *Hub, c *gin.Context) {
 	}
 
 	// 升级websocket
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	options := upgrader
+	options.EnableCompression = hub.delivery.Compression
+	conn, err := options.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		c.AbortWithStatusJSON(400, gin.H{
 			"msg": "websocket upgrade failed",
@@ -94,6 +96,10 @@ func ServeWs(hub *Hub, c *gin.Context) {
 	}
 
 	client := NewClient(hub, conn, rid, uid, uname, room.LikeCount)
+	if options.EnableCompression {
+		_ = conn.SetCompressionLevel(1)
+		conn.EnableWriteCompression(false)
+	}
 	client.ClientIP = c.ClientIP()
 	select {
 	case client.hub.register <- client:

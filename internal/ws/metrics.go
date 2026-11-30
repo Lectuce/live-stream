@@ -45,31 +45,36 @@ func (h *durationHistogram) observe(duration time.Duration) {
 }
 
 type hubMetrics struct {
-	writeCycleDuration        durationHistogram
-	writeDeadlineDuration     durationHistogram
-	snapshotRebuilds          atomic.Uint64
-	enqueueWait               durationHistogram
-	closeQueued               atomic.Uint64
-	closeOverflow             atomic.Uint64
-	stateBroadcasts           atomic.Uint64
-	dispatchWait              durationHistogram
-	connections               atomic.Int64
-	broadcastMessagesTotal    atomic.Uint64
-	deliveryEnqueuedTotal     atomic.Uint64
-	queueFullTotal            atomic.Uint64
-	droppedOldestTotal        atomic.Uint64
-	sampledMessagesTotal      atomic.Uint64
-	controlQueueFullTotal     atomic.Uint64
-	resyncRequiredTotal       atomic.Uint64
-	slowClientDisconnectTotal atomic.Uint64
-	writeErrorsTotal          atomic.Uint64
-	closedClientsTotal        atomic.Uint64
-	ackTotal                  atomic.Uint64
-	broadcastDuration         durationHistogram
-	fanoutShardDuration       durationHistogram
-	realtimeMessageAge        durationHistogram
-	clientQueueWaitDuration   durationHistogram
-	socketWriteDuration       durationHistogram
+	interruptedMessages                                      atomic.Uint64
+	lateBatch                                                atomic.Uint64
+	batchSizes                                               [5]atomic.Uint64
+	batchCount, batchedMessages, batchBytes, expiredMessages atomic.Uint64
+	batchWait                                                durationHistogram
+	writeCycleDuration                                       durationHistogram
+	writeDeadlineDuration                                    durationHistogram
+	snapshotRebuilds                                         atomic.Uint64
+	enqueueWait                                              durationHistogram
+	closeQueued                                              atomic.Uint64
+	closeOverflow                                            atomic.Uint64
+	stateBroadcasts                                          atomic.Uint64
+	dispatchWait                                             durationHistogram
+	connections                                              atomic.Int64
+	broadcastMessagesTotal                                   atomic.Uint64
+	deliveryEnqueuedTotal                                    atomic.Uint64
+	queueFullTotal                                           atomic.Uint64
+	droppedOldestTotal                                       atomic.Uint64
+	sampledMessagesTotal                                     atomic.Uint64
+	controlQueueFullTotal                                    atomic.Uint64
+	resyncRequiredTotal                                      atomic.Uint64
+	slowClientDisconnectTotal                                atomic.Uint64
+	writeErrorsTotal                                         atomic.Uint64
+	closedClientsTotal                                       atomic.Uint64
+	ackTotal                                                 atomic.Uint64
+	broadcastDuration                                        durationHistogram
+	fanoutShardDuration                                      durationHistogram
+	realtimeMessageAge                                       durationHistogram
+	clientQueueWaitDuration                                  durationHistogram
+	socketWriteDuration                                      durationHistogram
 }
 
 type durationHistogramSnapshot struct {
@@ -79,6 +84,17 @@ type durationHistogramSnapshot struct {
 }
 
 type MetricsSnapshot struct {
+	InterruptedMessages       uint64                    `json:"ws_interrupted_fanout_messages_total"`
+	LateBatch                 uint64                    `json:"ws_batch_window_overrun_total"`
+	BatchSizes                [5]uint64                 `json:"ws_batch_size_2_4_8_16_more"`
+	QueueBytes                int64                     `json:"ws_pending_data_bytes"`
+	QueueMessages             int64                     `json:"ws_pending_data_messages"`
+	V2                        int64                     `json:"ws_v2_connections"`
+	BatchCount                uint64                    `json:"ws_batches_total"`
+	BatchedMessages           uint64                    `json:"ws_batched_messages_total"`
+	BatchBytes                uint64                    `json:"ws_batch_raw_bytes_total"`
+	ExpiredMessages           uint64                    `json:"ws_expired_messages_total"`
+	BatchWait                 durationHistogramSnapshot `json:"ws_batch_collect_duration"`
 	WriteCycleDuration        durationHistogramSnapshot `json:"ws_write_cycle_duration"`
 	WriteDeadlineDuration     durationHistogramSnapshot `json:"ws_write_deadline_duration"`
 	SnapshotRebuilds          uint64                    `json:"ws_snapshot_rebuild_total"`
@@ -122,7 +138,13 @@ func (h *Hub) MetricsSnapshot() MetricsSnapshot {
 	for i, q := range h.broadcastQueues {
 		depth[i] = len(q)
 	}
-	return MetricsSnapshot{
+	depthTotal, queueBytes, queueMessages, v2 := h.queueSnapshot()
+	var sizes [5]uint64
+	for i := range sizes {
+		sizes[i] = h.metrics.batchSizes[i].Load()
+	}
+	return MetricsSnapshot{InterruptedMessages: h.metrics.interruptedMessages.Load(), LateBatch: h.metrics.lateBatch.Load(), BatchSizes: sizes, QueueBytes: queueBytes, QueueMessages: queueMessages, V2: v2,
+		BatchCount: h.metrics.batchCount.Load(), BatchedMessages: h.metrics.batchedMessages.Load(), BatchBytes: h.metrics.batchBytes.Load(), ExpiredMessages: h.metrics.expiredMessages.Load(), BatchWait: snapshotDurationHistogram(&h.metrics.batchWait),
 		WriteCycleDuration:    snapshotDurationHistogram(&h.metrics.writeCycleDuration),
 		WriteDeadlineDuration: snapshotDurationHistogram(&h.metrics.writeDeadlineDuration),
 		SnapshotRebuilds:      h.metrics.snapshotRebuilds.Load(),
@@ -148,7 +170,7 @@ func (h *Hub) MetricsSnapshot() MetricsSnapshot {
 		RealtimeMessageAge:        realtimeAgeHistogram,
 		ClientQueueWaitDuration:   clientQueueWaitHistogram,
 		SocketWriteDuration:       socketWriteHistogram,
-		ClientQueueDepth:          h.clientQueueDepth(),
+		ClientQueueDepth:          depthTotal,
 	}
 }
 
@@ -205,7 +227,7 @@ func snapshotDurationHistogram(histogram *durationHistogram) durationHistogramSn
 	}
 }
 
-func (h *Hub) clientQueueDepth() int64 {
+func (h *Hub) queueSnapshot() (depth, bytes, messages, v2 int64) {
 	h.mu.Lock()
 	rooms := make([]*Room, 0, len(h.rooms))
 	for _, room := range h.rooms {
@@ -213,15 +235,19 @@ func (h *Hub) clientQueueDepth() int64 {
 	}
 	h.mu.Unlock()
 
-	var depth int64
 	for _, room := range rooms {
 		room.mu.RLock()
 		for client := range room.clients {
+			bytes += client.queuedBytes.Load()
+			messages += client.queuedMessages.Load()
+			if client.batchCapable {
+				v2++
+			}
 			depth += int64(len(client.send) + len(client.control) + len(client.state))
 		}
 		room.mu.RUnlock()
 	}
-	return depth
+	return depth, bytes, messages, v2
 }
 
 func (h *Hub) MetricsHandler() http.Handler {

@@ -1,6 +1,6 @@
 'use client';
 
-import { DanmakuRecovery } from '../lib/danmaku-recovery';
+import { batchMessages, DanmakuRecovery } from '../lib/danmaku-recovery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { toWebSocketBase } from '@/lib/runtime-config';
@@ -9,7 +9,7 @@ import type { ConnectionState, DanmakuMessage } from '@/lib/types';
 const MAX_MESSAGES = 500;
 const CONNECTION_TIMEOUT_MS = 8000;
 const STABLE_CONNECTION_MS = 10000;
-const LIVE_STREAM_SUBPROTOCOL = 'vite-live-stream-v1';
+const LIVE_STREAM_SUBPROTOCOL = ['vite-live-stream-v2', 'vite-live-stream-v1'];
 
 
 
@@ -188,7 +188,9 @@ export function useLiveRoom(apiBase: string, roomId: number, enabled: boolean, i
         if (disposed || wsRef.current !== ws) return;
         try {
           const message = JSON.parse(event.data) as DanmakuMessage & { after_seq?: number; latest_seq?: number; msg?: string };
-          if (message.type === 'danma') {
+          if (message.type === 'danma_batch') {
+            appendRef.current(batchMessages<DanmakuMessage>(message, roomId));
+          } else if (message.type === 'danma') {
             appendRef.current([message]);
           } else if (message.type === 'system') {
             const subtype = message.data?.sub_type;

@@ -32,30 +32,31 @@ const (
 )
 
 type metrics struct {
-	connected       atomic.Int64
-	peakConnected   atomic.Int64
-	audience        atomic.Int64
-	unexpectedExit  atomic.Int64
-	dialAttempted   atomic.Int64
-	dialSucceeded   atomic.Int64
-	dialFailed      atomic.Int64
-	readFailed      atomic.Int64
-	sent            atomic.Int64
-	accepted        atomic.Int64
-	rejected        atomic.Int64
-	realtime        atomic.Int64
-	received        atomic.Int64
-	expected        atomic.Int64
-	frames          atomic.Int64
-	errors          atomic.Int64
-	ackSent         atomic.Int64
-	resyncRequired  atomic.Int64
-	recovered       atomic.Int64
-	latency         latencyHistogram
-	realtimeLatency latencyHistogram
-	recoveryLatency latencyHistogram
-	sentIDs         sync.Map
-	terminalIDs     sync.Map
+	connected                            atomic.Int64
+	peakConnected                        atomic.Int64
+	audience                             atomic.Int64
+	unexpectedExit                       atomic.Int64
+	dialAttempted                        atomic.Int64
+	dialSucceeded                        atomic.Int64
+	v2Connections, compressedConnections atomic.Int64
+	dialFailed                           atomic.Int64
+	readFailed                           atomic.Int64
+	sent                                 atomic.Int64
+	accepted                             atomic.Int64
+	rejected                             atomic.Int64
+	realtime                             atomic.Int64
+	received                             atomic.Int64
+	expected                             atomic.Int64
+	frames                               atomic.Int64
+	errors                               atomic.Int64
+	ackSent                              atomic.Int64
+	resyncRequired                       atomic.Int64
+	recovered                            atomic.Int64
+	latency                              latencyHistogram
+	realtimeLatency                      latencyHistogram
+	recoveryLatency                      latencyHistogram
+	sentIDs                              sync.Map
+	terminalIDs                          sync.Map
 }
 
 func (m *metrics) registerSent(messageID string) {
@@ -149,13 +150,14 @@ func (h *latencyHistogram) percentile(percentile float64) time.Duration {
 }
 
 type incomingMessage struct {
-	Type      string         `json:"type"`
-	MessageID string         `json:"message_id"`
-	Content   string         `json:"content"`
-	RoomSeq   uint64         `json:"room_seq"`
-	AfterSeq  uint64         `json:"after_seq"`
-	LatestSeq uint64         `json:"latest_seq"`
-	Data      map[string]any `json:"data"`
+	Messages  []incomingMessage `json:"messages,omitempty"`
+	Type      string            `json:"type"`
+	MessageID string            `json:"message_id"`
+	Content   string            `json:"content"`
+	RoomSeq   uint64            `json:"room_seq"`
+	AfterSeq  uint64            `json:"after_seq"`
+	LatestSeq uint64            `json:"latest_seq"`
+	Data      map[string]any    `json:"data"`
 }
 
 type replayResponse struct {
@@ -524,6 +526,8 @@ func runClient(
 	}
 
 	dialer := *websocket.DefaultDialer
+	dialer.Subprotocols = []string{"vite-live-stream-v2", "vite-live-stream-v1"}
+	dialer.EnableCompression = true
 	dialer.HandshakeTimeout = 10 * time.Second
 	conn, response, err := dialer.DialContext(ctx, endpoint, headers)
 	if err != nil {
@@ -531,6 +535,13 @@ func runClient(
 		dialWG.Done()
 		return
 	}
+	if conn.Subprotocol() == "vite-live-stream-v2" {
+		stats.v2Connections.Add(1)
+	}
+	if strings.Contains(response.Header.Get("Sec-WebSocket-Extensions"), "permessage-deflate") {
+		stats.compressedConnections.Add(1)
+	}
+	conn.EnableWriteCompression(false)
 	stats.dialSucceeded.Add(1)
 	connected := stats.connected.Add(1)
 	updatePeak(&stats.peakConnected, connected)
@@ -809,7 +820,14 @@ func readMessages(
 		}
 		// 只统计本轮压测实际发送的 message_id。复用已有直播间时，其他
 		// 用户或上一轮残留的 bench-* 消息不能污染本轮投递结果。
-		if message.Type == "danma" || message.Content != "" {
+		messages := []incomingMessage{message}
+		if message.Type == "danma_batch" {
+			messages = message.Messages
+		}
+		for _, message := range messages {
+			if message.Type != "danma" && message.Content == "" {
+				continue
+			}
 			if !stats.wasSent(message.MessageID) {
 				continue
 			}
@@ -1011,6 +1029,7 @@ func monitor(ctx context.Context, stats *metrics, startedAt time.Time, interval 
 
 func printFinal(stats *metrics, startedAt time.Time) {
 	duration := time.Since(startedAt)
+	log.Printf("[WS] v2_connections=%d compression_negotiated=%d", stats.v2Connections.Load(), stats.compressedConnections.Load())
 	log.Printf(
 		"[FINAL] duration=%s conns=%d audience=%d sent=%d accepted=%d rejected=%d realtime_received=%d recovered=%d received=%d frames=%d expected=%d errors=%d unexpected_disconnects=%d read_failed=%d peak_conns=%d dial_attempted=%d dial_succeeded=%d dial_failed=%d ack_sent=%d resync_required=%d latency_samples=%d latency_p50=%s latency_p95=%s latency_p99=%s realtime_latency_samples=%d realtime_latency_p50=%s realtime_latency_p95=%s realtime_latency_p99=%s recovery_latency_samples=%d recovery_latency_p50=%s recovery_latency_p95=%s recovery_latency_p99=%s",
 		duration.Round(time.Millisecond),

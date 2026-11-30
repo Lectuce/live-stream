@@ -1,0 +1,222 @@
+package ws
+
+import (
+	"container/list"
+	"context"
+	"encoding/json"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"live-stream/internal/config"
+	"live-stream/internal/model"
+)
+
+const batchProtocol = "vite-live-stream-v2"
+
+func deliverySettings() model.DeliveryConfig {
+	var d model.DeliveryConfig
+	if config.GlobalConfig != nil {
+		d = config.GlobalConfig.Danmaku.Delivery
+	}
+	positive := func(value, fallback, limit int) int {
+		if value <= 0 {
+			return fallback
+		}
+		return min(value, limit)
+	}
+	d.WindowMS = positive(d.WindowMS, 10, 100)
+	d.MaxMessages = positive(d.MaxMessages, 16, 128)
+	d.MaxBytes = positive(d.MaxBytes, 16384, 65536)
+	d.MinRate = positive(d.MinRate, 8, 100000)
+	d.QueueBytes = positive(d.QueueBytes, 262144, 1<<24)
+	d.QueueAgeMS = positive(d.QueueAgeMS, 2000, 60000)
+	d.CompressBytes = positive(d.CompressBytes, 1024, 65536)
+	return d
+}
+
+type encodedDanma struct {
+	raw json.RawMessage
+	seq uint64
+}
+type wireFrame struct {
+	message      *websocket.PreparedMessage
+	policy       bool
+	first, last  uint64
+	count, bytes int
+}
+type wireGroup struct {
+	frame   wireFrame
+	singles func() ([]wireFrame, error)
+}
+
+func batchPrefix(roomID uint64) string {
+	return `{"type":"danma_batch","room_id":` + strconv.FormatUint(roomID, 10) + `,"messages":[`
+}
+
+func makeWireGroup(id uint64, items []encodedDanma) (*wireGroup, error) {
+	prepare := func(data []byte, first, last uint64, count int) (wireFrame, error) {
+		msg, err := websocket.NewPreparedMessage(websocket.TextMessage, data)
+		return wireFrame{message: msg, first: first, last: last, count: count, bytes: len(data)}, err
+	}
+	data := items[0].raw
+	if len(items) > 1 {
+		data = []byte(batchPrefix(id))
+		for i, item := range items {
+			if i > 0 {
+				data = append(data, ',')
+			}
+			data = append(data, item.raw...)
+		}
+		data = append(data, ']', '}')
+	}
+	frame, err := prepare(data, items[0].seq, items[len(items)-1].seq, len(items))
+	if err != nil {
+		return nil, err
+	}
+	group := &wireGroup{frame: frame}
+	if len(items) > 1 {
+		group.singles = sync.OnceValues(func() ([]wireFrame, error) {
+			out := make([]wireFrame, len(items))
+			for i, item := range items {
+				f, err := prepare(item.raw, item.seq, item.seq, 1)
+				if err != nil {
+					return nil, err
+				}
+				out[i] = f
+			}
+			return out, nil
+		})
+	}
+	return group, nil
+}
+
+func (h *Hub) broadcastGroup(job fanoutJob) {
+	var n uint64
+	for _, c := range job.room.snapshotShard(job.shard) {
+		if job.group.singles != nil && !c.batchCapable {
+			frames, err := job.group.singles()
+			if err != nil {
+				h.requestClientClose(c, 1011, "encode_failed")
+				continue
+			}
+			for i := range frames {
+				n += h.enqueueWire(c, &frames[i], job.hot)
+			}
+		} else {
+			n += h.enqueueWire(c, &job.group.frame, job.hot)
+		}
+	}
+	if n > 0 {
+		h.metrics.deliveryEnqueuedTotal.Add(n)
+	}
+}
+
+// The Redis subscriber owns the pending rooms and the single deadline timer.
+// Deadlines are ordered because the window starts at the first arrival.
+type roomBatcher struct {
+	stop    <-chan struct{}
+	hub     *Hub
+	pending map[uint64]*list.Element
+	order   list.List
+	timer   *time.Timer
+	armed   time.Time
+}
+type pendingBatch struct {
+	id           uint64
+	room         *Room
+	items        []encodedDanma
+	size         int
+	started, due time.Time
+}
+
+func newRoomBatcher(h *Hub) *roomBatcher {
+	t := time.NewTimer(time.Hour)
+	t.Stop()
+	return &roomBatcher{hub: h, pending: make(map[uint64]*list.Element), timer: t}
+}
+func (b *roomBatcher) deadline() <-chan time.Time {
+	head := b.order.Front()
+	if head == nil {
+		b.timer.Stop()
+		b.armed = time.Time{}
+		return nil
+	}
+	due := head.Value.(*pendingBatch).due
+	if !due.Equal(b.armed) {
+		b.timer.Reset(time.Until(due))
+		b.armed = due
+	}
+	return b.timer.C
+}
+func (b *roomBatcher) expire(now time.Time) {
+	for e := b.order.Front(); e != nil; e = b.order.Front() {
+		p := e.Value.(*pendingBatch)
+		if now.Before(p.due) {
+			return
+		}
+		b.flushRoom(p.id)
+	}
+}
+func (b *roomBatcher) flushRoom(id uint64) {
+	e := b.pending[id]
+	if e == nil {
+		return
+	}
+	p := e.Value.(*pendingBatch)
+	delete(b.pending, id)
+	b.order.Remove(e)
+	if time.Now().After(p.due) {
+		b.hub.metrics.lateBatch.Add(1)
+	}
+	b.hub.metrics.batchWait.observe(time.Since(p.started))
+	b.hub.submitGroup(p.room, p.id, p.items, b.stop)
+}
+func (b *roomBatcher) close() {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	b.stop = ctx.Done()
+	b.timer.Stop()
+	for e := b.order.Front(); e != nil; e = b.order.Front() {
+		b.flushRoom(e.Value.(*pendingBatch).id)
+	}
+}
+func (b *roomBatcher) add(room *Room, id uint64, item encodedDanma, now time.Time) {
+	b.expire(now)
+	room.mu.RLock()
+	enabled := room.policy.batching
+	room.mu.RUnlock()
+	cfg := b.hub.delivery
+	e := b.pending[id]
+	if e != nil {
+		p := e.Value.(*pendingBatch)
+		if p.room != room || !enabled || p.size+1+len(item.raw) > cfg.MaxBytes {
+			b.flushRoom(id)
+			e = nil
+		}
+	}
+	base := len(batchPrefix(id)) + 2
+	if !enabled || base+len(item.raw) >= cfg.MaxBytes || cfg.MaxMessages == 1 {
+		b.hub.submitGroup(room, id, []encodedDanma{item}, b.stop)
+		return
+	}
+	if e == nil {
+		// Bound the pending payload to at most 128 * configured batch bytes.
+		if b.order.Len() >= 128 {
+			b.flushRoom(b.order.Front().Value.(*pendingBatch).id)
+		}
+		p := &pendingBatch{id: id, room: room, size: base, started: now, due: now.Add(time.Duration(cfg.WindowMS) * time.Millisecond)}
+		e = b.order.PushBack(p)
+		b.pending[id] = e
+	}
+	p := e.Value.(*pendingBatch)
+	if len(p.items) > 0 {
+		p.size++
+	}
+	p.items = append(p.items, item)
+	p.size += len(item.raw)
+	if len(p.items) >= cfg.MaxMessages || p.size >= cfg.MaxBytes {
+		b.flushRoom(id)
+	}
+}

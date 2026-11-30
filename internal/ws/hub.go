@@ -33,12 +33,13 @@ type fanoutJob struct {
 	queuedAt time.Time
 	roomID   uint64
 	shard    int
-	frame    *websocket.PreparedMessage
-	roomSeq  uint64
-	hot      bool
+	group    *wireGroup
+
+	hot bool
 }
 
 type Hub struct {
+	delivery        model.DeliveryConfig
 	workers         sync.WaitGroup
 	closeQueue      chan closeRequest
 	rooms           map[uint64]*Room // 全局房间字典， 房间ID -> 房间实例
@@ -70,6 +71,7 @@ func newHub(workerNum int) *Hub {
 		queues[i] = make(chan fanoutJob, 4096)
 	}
 	return &Hub{
+		delivery:        deliverySettings(),
 		rooms:           make(map[uint64]*Room),
 		closeQueue:      make(chan closeRequest, 256),
 		broadcastQueues: queues,
@@ -119,57 +121,85 @@ func (h *Hub) broadcastWorker(queue <-chan fanoutJob) {
 		case job := <-queue:
 			startedAt := time.Now()
 			h.metrics.dispatchWait.observe(time.Since(job.queuedAt))
-			h.broadcastRoomShard(job.room, job.shard, job.frame, job.roomSeq, job.hot)
+			h.broadcastGroup(job)
 			h.metrics.fanoutShardDuration.observe(time.Since(startedAt))
 		}
 	}
 }
 
 func (h *Hub) enqueueBroadcast(msg Message) {
-	startedAt := time.Now()
-	deliver, changedPolicy := h.planDanmaDelivery(msg, startedAt)
-	if changedPolicy != nil {
-		h.broadcastDeliveryPolicy(*changedPolicy)
-	}
-	if !deliver {
-		h.metrics.sampledMessagesTotal.Add(1)
-		return
-	}
-	frame, err := prepareMessage(&msg)
-	if err != nil {
-		log.Printf("prepare websocket broadcast failed: %v", err)
-		return
-	}
-	h.metrics.broadcastMessagesTotal.Add(1)
-	defer func() {
-		h.metrics.broadcastDuration.observe(time.Since(startedAt))
-	}()
+	h.receiveDanma(msg, nil)
+}
 
-	// 房间按连接而不是按消息分片。每个“房间+分片”组合始终由同一个
-	// FIFO worker 消费，因此同一客户端不会遇到两个 worker 竞争入队
-	// 不同房间消息的情况。
-	hot := h.roomIsHot(msg.RoomID)
+func (h *Hub) receiveDanma(msg Message, batcher *roomBatcher) {
+	startedAt := time.Now()
 	room := h.lookupRoom(msg.RoomID)
 	if room == nil {
 		return
 	}
+	deliver, _ := h.planRoomDelivery(room, msg, startedAt)
+	if !deliver {
+		h.metrics.sampledMessagesTotal.Add(1)
+		return
+	}
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		log.Printf("encode danmaku: %v", err)
+		return
+	}
+	h.metrics.broadcastMessagesTotal.Add(1)
+	item := encodedDanma{raw: raw, seq: msg.RoomSeq}
+	if batcher != nil && msg.Type == model.MsgTypeDanma {
+		batcher.add(room, msg.RoomID, item, startedAt)
+		return
+	}
+	h.submitGroup(room, msg.RoomID, []encodedDanma{item}, nil)
+}
+
+func (h *Hub) submitGroup(room *Room, roomID uint64, items []encodedDanma, stop <-chan struct{}) {
+	startedAt := time.Now()
+	defer func() { h.metrics.broadcastDuration.observe(time.Since(startedAt)) }()
+	group, err := makeWireGroup(roomID, items)
+	if err != nil {
+		log.Printf("prepare broadcast: %v", err)
+		return
+	}
+	if len(items) > 1 {
+		i := 0
+		for i < 4 && len(items) > 2<<i {
+			i++
+		}
+		h.metrics.batchSizes[i].Add(1)
+		h.metrics.batchCount.Add(1)
+		h.metrics.batchedMessages.Add(uint64(len(items)))
+		h.metrics.batchBytes.Add(uint64(group.frame.bytes))
+	}
+	if !h.submitFanout(room, roomID, group, stop) {
+		h.metrics.interruptedMessages.Add(uint64(len(items)))
+	}
+}
+
+func (h *Hub) submitFanout(room *Room, roomID uint64, group *wireGroup, stop <-chan struct{}) bool {
+	hot := h.roomIsHot(roomID)
 	for shard := 0; shard < fanoutShardCount; shard++ {
-		queue := h.broadcastQueues[h.broadcastQueueIndex(msg.RoomID, shard)]
+		queue := h.broadcastQueues[h.broadcastQueueIndex(roomID, shard)]
 		queuedAt := time.Now()
 		select {
 		case queue <- fanoutJob{
 			room: room, queuedAt: queuedAt,
-			roomID:  msg.RoomID,
-			shard:   shard,
-			frame:   frame,
-			roomSeq: msg.RoomSeq,
-			hot:     hot,
+			roomID: roomID,
+			shard:  shard,
+			group:  group,
+			hot:    hot,
 		}:
 			h.metrics.enqueueWait.observe(time.Since(queuedAt))
+		case <-stop:
+			return false
 		case <-h.ctx.Done():
-			return
+			return false
 		}
 	}
+	return true
 }
 
 func (h *Hub) broadcastQueueIndex(roomID uint64, shard int) int {
@@ -186,7 +216,9 @@ func (h *Hub) Run() {
 	start := func(fn func()) { h.workers.Add(1); go func() { defer h.workers.Done(); fn() }() }
 	start(h.closeWorker)
 	start(h.closeWorker)
-	start(h.adaptiveWorker)
+	if !h.delivery.Batching {
+		start(h.adaptiveWorker)
+	}
 	for _, queue := range h.broadcastQueues {
 		q := queue
 		start(func() { h.broadcastWorker(q) })
@@ -492,8 +524,9 @@ func (h *Hub) broadcastRoomShard(room *Room, shard int, frame *websocket.Prepare
 	clients := room.snapshotShard(shard)
 
 	var enqueued uint64
+	shared := wireFrame{message: frame, first: roomSeq, last: roomSeq, count: 1}
 	for _, client := range clients {
-		enqueued += h.enqueueClientCount(client, frame, roomSeq, hot)
+		enqueued += h.enqueueWire(client, &shared, hot)
 	}
 	if enqueued > 0 {
 		h.metrics.deliveryEnqueuedTotal.Add(enqueued)
@@ -512,12 +545,12 @@ func (h *Hub) enqueueJSON(client *Client, value any) {
 	}
 }
 
-func (h *Hub) resyncFrame(client *Client, latestSeq uint64) *websocket.PreparedMessage {
+func (h *Hub) resyncFrame(client *Client, after, latestSeq uint64) *websocket.PreparedMessage {
 	frame, err := prepareMessage(map[string]any{
 		"type":       "resync_required",
 		"room_id":    client.RoomID,
 		"reason":     "live_queue_gap",
-		"after_seq":  client.lastWrittenSeq.Load(),
+		"after_seq":  after,
 		"latest_seq": latestSeq,
 		"replay_url": fmt.Sprintf("/api/v1/rooms/%d/messages/replay", client.RoomID),
 	})
@@ -542,32 +575,46 @@ func (h *Hub) enqueueClient(
 // Aggregate normal delivery counters once per shard. Exceptional counters keep
 // their existing per-client semantics.
 func (h *Hub) enqueueClientCount(client *Client, message *websocket.PreparedMessage, roomSeq uint64, hot bool) uint64 {
+	return h.enqueueWire(client, &wireFrame{message: message, first: roomSeq, last: roomSeq, count: 1}, hot)
+}
+func (h *Hub) enqueueWire(client *Client, f *wireFrame, hot bool) uint64 {
 	var enqueued uint64
-	result := client.trySendData(
-		message,
-		roomSeq,
-		hot,
-		h.adaptive.queueHighWatermark,
-	)
+	// Capture the recovery start before eviction; a concurrent writer may advance afterwards.
+	before := client.lastWrittenSeq.Load()
+	result, dropped := client.offer(outboundFrame{message: f.message, roomSeq: f.last, wire: f}, hot, h.adaptive.queueHighWatermark)
+	if dropped > 0 {
+		h.metrics.droppedOldestTotal.Add(dropped)
+	}
+	if result == enqueuePolicyLost || (f.policy && result == enqueueFull) {
+		h.requestClientClose(client, 4001, "resync_required")
+		return 0
+	}
 	switch result {
 	case enqueueOK:
-		enqueued = 1
+		enqueued = uint64(f.count)
 	case enqueueClosed:
 		// 注销流程已经负责清理已关闭的队列。
 	case enqueueDroppedOldest, enqueueFull:
 		h.metrics.queueFullTotal.Add(1)
 		if result == enqueueDroppedOldest {
-			h.metrics.droppedOldestTotal.Add(1)
-			enqueued = 1
+			enqueued = uint64(f.count)
 		}
 		notifyGap, disconnect := client.recordQueuePressure(
 			time.Now(),
 			h.adaptive.slowStrikeLimit,
 			h.adaptive.slowGrace,
 		)
+		if !notifyGap && h.delivery.Batching {
+			client.rememberGap(before, f.last)
+		}
 		if notifyGap {
+			latest := f.last
+			if gap := client.pendingGap.Swap(nil); gap != nil {
+				before = min(before, gap.after)
+				latest = max(latest, gap.latest)
+			}
 			h.metrics.resyncRequiredTotal.Add(1)
-			if frame := h.resyncFrame(client, roomSeq); frame != nil {
+			if frame := h.resyncFrame(client, before, latest); frame != nil {
 				if result := client.trySendControl(frame); result == enqueueFull {
 					h.metrics.controlQueueFullTotal.Add(1)
 					disconnect = true

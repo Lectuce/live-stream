@@ -23,18 +23,21 @@ type adaptiveSettings struct {
 }
 
 type roomAdaptiveState struct {
-	above, below  int
-	changedAt     time.Time
-	replayAfter   uint64
-	windowStarted time.Time
-	windowCount   uint64
-	sampleCounter uint64
-	sourceQPS     float64
-	fanoutQPS     float64
-	sampleStride  int
-	hot           bool
-	lastPresence  time.Time
-	latestSeq     uint64
+	batching               bool
+	batchAbove, batchBelow int
+	batchChanged           time.Time
+	above, below           int
+	changedAt              time.Time
+	replayAfter            uint64
+	windowStarted          time.Time
+	windowCount            uint64
+	sampleCounter          uint64
+	sourceQPS              float64
+	fanoutQPS              float64
+	sampleStride           int
+	hot                    bool
+	lastPresence           time.Time
+	latestSeq              uint64
 }
 
 type deliveryPolicySnapshot struct {
@@ -98,14 +101,14 @@ func loadAdaptiveSettings() adaptiveSettings {
 }
 
 func (h *Hub) planDanmaDelivery(message Message, now time.Time) (bool, *deliveryPolicySnapshot) {
-	h.mu.Lock()
-	room := h.rooms[message.RoomID]
+	room := h.lookupRoom(message.RoomID)
+	return h.planRoomDelivery(room, message, now)
+}
+func (h *Hub) planRoomDelivery(room *Room, message Message, now time.Time) (bool, *deliveryPolicySnapshot) {
 	if room == nil {
-		h.mu.Unlock()
 		return false, nil
 	}
 	room.mu.Lock()
-	h.mu.Unlock()
 	defer room.mu.Unlock()
 
 	state := &room.policy
@@ -160,6 +163,25 @@ func (h *Hub) evaluatePolicies(now time.Time) {
 			continue
 		}
 		s.sourceQPS = float64(s.windowCount) / elapsed
+		if h.delivery.Batching {
+			if s.sourceQPS >= float64(h.delivery.MinRate) {
+				s.batchAbove++
+				s.batchBelow = 0
+			} else if s.sourceQPS < float64(h.delivery.MinRate)*0.7 {
+				s.batchBelow++
+				s.batchAbove = 0
+			} else {
+				s.batchAbove = 0
+				s.batchBelow = 0
+			}
+			if !s.batching && s.batchAbove >= 2 {
+				s.batching = true
+				s.batchChanged = now
+			}
+			if s.batching && s.batchBelow >= 3 && now.Sub(s.batchChanged) >= 5*time.Second {
+				s.batching = false
+			}
+		}
 		current := s.sourceQPS * float64(len(r.clients))
 		s.fanoutQPS = .25*current + .75*s.fanoutQPS
 		s.windowCount = 0
@@ -200,7 +222,16 @@ func (h *Hub) evaluatePolicies(now time.Time) {
 		policy := deliveryPolicySnapshot{roomID: id, hot: s.hot, sourceQPS: s.sourceQPS, fanoutQPS: s.fanoutQPS, sampleStride: s.sampleStride, latestSeq: s.latestSeq, replayAfter: s.replayAfter}
 		r.mu.Unlock()
 		if old != policy.sampleStride {
-			h.broadcastDeliveryPolicy(policy)
+			if h.delivery.Batching {
+				// The subscriber flushes pending batches before evaluating the policy.
+				// Queue this transition in the same shard and connection FIFO as its data.
+				frame, err := prepareMessage(deliveryPolicyMessage(policy))
+				if err == nil {
+					h.submitFanout(r, id, &wireGroup{frame: wireFrame{message: frame, policy: true}}, nil)
+				}
+			} else {
+				h.broadcastDeliveryPolicy(policy)
+			}
 		}
 	}
 }

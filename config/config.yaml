@@ -26,6 +26,17 @@ stream_list:
   count: 20
 
 danmaku:
+  delivery:
+    batching: false
+    compression: false
+    fair_scheduling: false
+    window_ms: 10
+    max_messages: 16
+    max_bytes: 16384
+    min_rate: 8
+    compress_bytes: 1024
+    queue_bytes: 262144
+    queue_age_ms: 2000
   # 最近弹幕用于 WebSocket 出现缺口或重连后的快速补拉。超过该窗口时回源 MySQL。
   replay:
     max_inflight: 8

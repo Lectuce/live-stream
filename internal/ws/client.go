@@ -39,27 +39,69 @@ const (
 	enqueueClosed
 	enqueueFull
 	enqueueDroppedOldest
+	enqueuePolicyLost
 )
 
 type outboundFrame struct {
+	wire       *wireFrame
 	message    *websocket.PreparedMessage
 	roomSeq    uint64
 	enqueuedAt time.Time
 }
 
+type replayGap struct{ after, latest uint64 }
+
+func (c *Client) rememberGap(after, latest uint64) {
+	for {
+		previous := c.pendingGap.Load()
+		gap := replayGap{after, latest}
+		if previous != nil {
+			gap.after = min(gap.after, previous.after)
+			gap.latest = max(gap.latest, previous.latest)
+		}
+		if c.pendingGap.CompareAndSwap(previous, &gap) {
+			return
+		}
+	}
+}
+
+func (c *Client) sendDeferredGap() bool {
+	if c.pendingGap.Load() == nil {
+		return true
+	}
+	last := c.lastGapNotice.Load()
+	now := time.Now().UnixNano()
+	if now-last < int64(gapNoticeInterval) || !c.lastGapNotice.CompareAndSwap(last, now) {
+		return true
+	}
+	gap := c.pendingGap.Swap(nil)
+	if gap == nil {
+		return true
+	}
+	hint := c.hub.resyncFrame(c, gap.after, gap.latest)
+	if hint == nil {
+		return false
+	}
+	c.hub.metrics.resyncRequiredTotal.Add(1)
+	return c.writePrepared(hint, false)
+}
+
 type Client struct {
-	hub              *Hub
-	conn             *websocket.Conn
-	RoomID           uint64                          // 当前客户端所在的房间
-	send             chan outboundFrame              // 下发给前端的消息队列
-	control          chan *websocket.PreparedMessage // accepted/error/resync 等高优先级控制消息
-	state            chan *websocket.PreparedMessage // 在线人数等可覆盖的最新状态
-	UserID           uint64                          // 当前客户端的用户id
-	ClientIP         string
-	UserName         string
-	initialLikeCount int64
-	connectionID     uint64
-	fanoutShard      int
+	pendingGap                  atomic.Pointer[replayGap]
+	batchCapable                bool
+	queuedMessages, queuedBytes atomic.Int64
+	hub                         *Hub
+	conn                        *websocket.Conn
+	RoomID                      uint64                          // 当前客户端所在的房间
+	send                        chan outboundFrame              // 下发给前端的消息队列
+	control                     chan *websocket.PreparedMessage // accepted/error/resync 等高优先级控制消息
+	state                       chan *websocket.PreparedMessage // 在线人数等可覆盖的最新状态
+	UserID                      uint64                          // 当前客户端的用户id
+	ClientIP                    string
+	UserName                    string
+	initialLikeCount            int64
+	connectionID                uint64
+	fanoutShard                 int
 
 	sendMu          sync.RWMutex
 	sendClosed      bool
@@ -87,6 +129,7 @@ func NewClient(
 		likeCount = initialLikeCount[0]
 	}
 	return &Client{
+		batchCapable:     conn != nil && conn.Subprotocol() == batchProtocol,
 		hub:              hub,
 		conn:             conn,
 		RoomID:           roomID,
@@ -107,46 +150,68 @@ func (c *Client) trySendData(
 	preferLatest bool,
 	highWatermark int,
 ) enqueueResult {
+	result, _ := c.offer(outboundFrame{message: message, roomSeq: roomSeq}, preferLatest, highWatermark)
+	return result
+}
+
+// The writer and eviction path each release only frames they receive.
+func (c *Client) account(f outboundFrame, sign int64) {
+	if f.wire != nil && c.hub.delivery.Batching {
+		c.queuedMessages.Add(sign * int64(f.wire.count))
+		c.queuedBytes.Add(sign * int64(f.wire.bytes))
+	}
+}
+
+func (c *Client) offer(frame outboundFrame, hot bool, high int) (enqueueResult, uint64) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if c.sendClosed || c.closing.Load() {
-		return enqueueClosed
+		return enqueueClosed, 0
 	}
-	frame := outboundFrame{message: message, roomSeq: roomSeq, enqueuedAt: time.Now()}
-	if preferLatest && highWatermark > 0 && len(c.send) >= highWatermark {
-		select {
-		case <-c.send:
-		default:
-		}
-		select {
-		case c.send <- frame:
-			return enqueueDroppedOldest
-		default:
-			return enqueueFull
-		}
+	limit := cap(c.send)
+	if hot && high > 0 {
+		limit = min(limit, high)
 	}
-	select {
-	case c.send <- frame:
-		if len(c.send) < cap(c.send)/2 && c.queueFullStreak.Load() != 0 {
-			c.queueFullStreak.Store(0)
-			c.queueFullSince.Store(0)
-		}
-		return enqueueOK
-	default:
-		// 队列中包含过期的实时事件。丢弃最旧事件以便客户端尽量接近实时进度，
-		// 然后通知客户端补拉缺失区间。
-		select {
-		case <-c.send:
-		default:
-			return enqueueFull
-		}
-		select {
-		case c.send <- frame:
-			return enqueueDroppedOldest
-		default:
-			return enqueueFull
+	var dropped uint64
+	var count, size int64
+	bounded := frame.wire != nil && c.hub.delivery.Batching
+	if bounded {
+		count = int64(frame.wire.count)
+		size = int64(frame.wire.bytes)
+		if size > int64(c.hub.delivery.QueueBytes) {
+			return enqueueFull, 0
 		}
 	}
+	for len(c.send) >= limit || (bounded && (c.queuedMessages.Load()+count > int64(limit) || c.queuedBytes.Load()+size > int64(c.hub.delivery.QueueBytes))) {
+		if frame.wire != nil && frame.wire.policy {
+			return enqueuePolicyLost, dropped
+		}
+		select {
+		case old := <-c.send:
+			c.account(old, -1)
+			if old.wire != nil && old.wire.policy {
+				return enqueuePolicyLost, dropped
+			}
+			if old.wire != nil {
+				dropped += uint64(old.wire.count)
+			} else {
+				dropped++
+			}
+		default:
+			return enqueueFull, dropped
+		}
+	}
+	frame.enqueuedAt = time.Now()
+	c.account(frame, 1)
+	c.send <- frame
+	if dropped > 0 {
+		return enqueueDroppedOldest, dropped
+	}
+	if len(c.send) < cap(c.send)/2 && c.queueFullStreak.Load() != 0 {
+		c.queueFullStreak.Store(0)
+		c.queueFullSince.Store(0)
+	}
+	return enqueueOK, 0
 }
 
 func (c *Client) trySendControl(message *websocket.PreparedMessage) enqueueResult {
@@ -219,6 +284,9 @@ func (c *Client) closeSend() {
 	}
 	c.sendClosed = true
 	close(c.send)
+	for f := range c.send {
+		c.account(f, -1)
+	}
 	close(c.control)
 	close(c.state)
 }
@@ -528,6 +596,22 @@ func (c *Client) writeData(frame outboundFrame) bool {
 	if !frame.enqueuedAt.IsZero() {
 		c.hub.metrics.clientQueueWaitDuration.observe(time.Since(frame.enqueuedAt))
 	}
+	c.account(frame, -1)
+	if frame.wire != nil && frame.wire.policy {
+		return c.writePrepared(frame.message, false)
+	}
+	if frame.wire != nil && c.hub.delivery.Batching && time.Since(frame.enqueuedAt) > time.Duration(c.hub.delivery.QueueAgeMS)*time.Millisecond {
+		c.hub.metrics.expiredMessages.Add(uint64(frame.wire.count))
+		if hint := c.hub.resyncFrame(c, c.lastWrittenSeq.Load(), frame.roomSeq); hint != nil {
+			c.writePrepared(hint, false)
+		}
+		c.closeConnectionWithReason(4001, "resync_required")
+		return false
+	}
+	if c.hub.delivery.Compression {
+		c.conn.EnableWriteCompression(frame.wire != nil && frame.wire.bytes >= c.hub.delivery.CompressBytes)
+		defer c.conn.EnableWriteCompression(false)
+	}
 	if !c.writePrepared(frame.message, true) {
 		return false
 	}
@@ -550,7 +634,11 @@ func (c *Client) writePump() {
 	}
 	data, control, state := c.send, c.control, c.state
 	priorityBurst := 0
+	dataBurst := 0
 	for data != nil || control != nil || state != nil {
+		if c.hub.delivery.Batching && !c.sendDeferredGap() {
+			return
+		}
 		select {
 		case <-c.hub.ctx.Done():
 			return
@@ -571,6 +659,19 @@ func (c *Client) writePump() {
 			default:
 			}
 			priorityBurst = 0
+			dataBurst++
+		}
+		if c.hub.delivery.FairScheduling && dataBurst >= 8 {
+			select {
+			case msg, ok := <-state:
+				if !ok {
+					state = nil
+				} else if !c.writePrepared(msg, false) {
+					return
+				}
+			default:
+			}
+			dataBurst = 0
 		}
 		select {
 		case message, ok := <-control:
@@ -584,6 +685,20 @@ func (c *Client) writePump() {
 			}
 			continue
 		default:
+		}
+		if c.hub.delivery.FairScheduling && dataBurst < 8 {
+			select {
+			case frame, ok := <-data:
+				if !ok {
+					data = nil
+				} else if !c.writeData(frame) {
+					return
+				}
+				dataBurst++
+				priorityBurst = 0
+				continue
+			default:
+			}
 		}
 		select {
 		case message, ok := <-state:

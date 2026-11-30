@@ -20,9 +20,28 @@ func StartRedisSubscriber(ctx context.Context, hub *Hub) error {
 	log.Printf("redis subscriber started, channel=%s", dao.DanmuChannel)
 
 	messageChan := pubSub.Channel()
+	var batches *roomBatcher
+	var deadline, policyTick <-chan time.Time
+	if hub.delivery.Batching {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		policyTick = ticker.C
+		batches = newRoomBatcher(hub)
+		defer batches.close()
+	}
 
 	for {
+		if batches != nil {
+			deadline = batches.deadline()
+		}
 		select {
+		case now := <-policyTick:
+			for head := batches.order.Front(); head != nil; head = batches.order.Front() {
+				batches.flushRoom(head.Value.(*pendingBatch).id)
+			}
+			hub.evaluatePolicies(now)
+		case <-deadline:
+			batches.expire(time.Now())
 		case <-ctx.Done():
 			return nil
 
@@ -45,13 +64,16 @@ func StartRedisSubscriber(ctx context.Context, hub *Hub) error {
 			}
 
 			if message.Type == model.MsgTypeSystem {
+				if batches != nil {
+					batches.flushRoom(message.RoomID)
+				}
 				hub.handleStateUpdate(&message)
 				continue
 			}
 			if message.Type == model.MsgTypeDanma && message.CreatedAt != nil {
 				hub.metrics.realtimeMessageAge.observe(time.Since(*message.CreatedAt))
 			}
-			hub.enqueueBroadcast(message)
+			hub.receiveDanma(message, batches)
 		}
 	}
 }

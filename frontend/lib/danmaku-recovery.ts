@@ -1,3 +1,17 @@
+// Validate the entire envelope before advancing any per-message cursor.
+export function batchMessages<T extends {message_id: string; room_id: number; room_seq?: number; type: string; content: string}>(
+  frame: {room_id: number; messages?: T[]}, roomId: number
+): T[] {
+  const items = frame.messages;
+  if (frame.room_id !== roomId || !Array.isArray(items) || items.length === 0 || items.length > 128 ||
+      !items.every(m => m && m.room_id === roomId && m.type === 'danma' &&
+        typeof m.message_id === 'string' && m.message_id.length > 0 && typeof m.content === 'string' &&
+        Number.isSafeInteger(m.room_seq) && Number(m.room_seq) > 0)) {
+    throw new Error('Invalid danmaku batch');
+  }
+  return items;
+}
+
 // A single cancellable recovery task. Live messages never advance this cursor.
 export class DanmakuRecovery<T> {
   private pending: number | null = null;

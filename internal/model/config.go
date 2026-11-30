@@ -9,7 +9,21 @@ type Config struct {
 	Danmaku    DanmakuConfig    `yaml:"danmaku" mapstructure:"danmaku"`
 }
 
+type DeliveryConfig struct {
+	Batching       bool `mapstructure:"batching"`
+	Compression    bool `mapstructure:"compression"`
+	FairScheduling bool `mapstructure:"fair_scheduling"`
+	WindowMS       int  `mapstructure:"window_ms"`
+	MaxMessages    int  `mapstructure:"max_messages"`
+	MaxBytes       int  `mapstructure:"max_bytes"`
+	MinRate        int  `mapstructure:"min_rate"`
+	CompressBytes  int  `mapstructure:"compress_bytes"`
+	QueueBytes     int  `mapstructure:"queue_bytes"`
+	QueueAgeMS     int  `mapstructure:"queue_age_ms"`
+}
+
 type DanmakuConfig struct {
+	Delivery    DeliveryConfig    `mapstructure:"delivery"`
 	Replay      ReplayConfig      `yaml:"replay" mapstructure:"replay"`
 	RecentCache RecentCacheConfig `yaml:"recent_cache" mapstructure:"recent_cache"`
 	HotRoom     HotRoomConfig     `yaml:"hot_room" mapstructure:"hot_room"`

@@ -1,4 +1,4 @@
-import { DanmakuRecovery } from "./danmaku-recovery.js";
+import { batchMessages, DanmakuRecovery } from "./danmaku-recovery.js";
 // 浏览器参考客户端：优先使用推送，并通过自动拉取恢复数据。
 // 它会使用指数退避重连 WebSocket、按 message_id 去重、按 room_seq 补拉缺口，
 // 并在热门房间处于采样模式时轮询由 Redis 支持的近期消息重放接口。
@@ -76,7 +76,7 @@ export class DanmakuClient {
     if (this.stopped) return;
     const endpoint = new URL(this.wsUrl);
     endpoint.searchParams.set("room_id", String(this.roomId));
-    const socket = new WebSocket(endpoint);
+    const socket = new WebSocket(endpoint, ["vite-live-stream-v2", "vite-live-stream-v1"]);
     this.socket = socket;
 
     socket.onopen = async () => {
@@ -111,6 +111,10 @@ export class DanmakuClient {
     let message;
     try {
       message = JSON.parse(raw);
+      if (message.type === "danma_batch") {
+        for (const item of batchMessages(message, this.roomId)) this.#deliver(item);
+        return;
+      }
     } catch (error) {
       this.onError(error);
       return;
