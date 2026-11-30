@@ -30,10 +30,10 @@ danmaku:
     batching: true
     compression: true
     fair_scheduling: true
-    window_ms: 10
+    window_ms: 50
     max_messages: 16
     max_bytes: 16384
-    min_rate: 8
+    min_rate: 4
     compress_bytes: 1024
     queue_bytes: 262144
     queue_age_ms: 2000
