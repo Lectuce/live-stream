@@ -111,7 +111,9 @@ func ServeWs(hub *Hub, c *gin.Context) {
 		client.closeConnection()
 		return
 	}
-	go client.writePump()
+	if !hub.sharedWriters {
+		go client.writePump()
+	}
 
 	// 对端离开前，升级后的连接始终由此处理函数持有。
 	// 只有写入端需要单独的协程；readPump 是唯一的读取端，

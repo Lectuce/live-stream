@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"encoding/json"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -33,6 +34,9 @@ func deliverySettings() model.DeliveryConfig {
 	d.QueueBytes = positive(d.QueueBytes, 262144, 1<<24)
 	d.QueueAgeMS = positive(d.QueueAgeMS, 2000, 60000)
 	d.CompressBytes = positive(d.CompressBytes, 1024, 65536)
+	d.WriterWorkers = positive(d.WriterWorkers, max(64, 64*runtime.NumCPU()), 512)
+	d.WriterQuantum = positive(d.WriterQuantum, 4, 32)
+	d.WriteTimeoutMS = positive(d.WriteTimeoutMS, 1000, 10000)
 	return d
 }
 

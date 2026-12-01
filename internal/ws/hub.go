@@ -50,6 +50,10 @@ type Hub struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
 	workerNum       int
+	sharedWriters   bool
+	writerReady     chan *Client
+	writerWorkers   int
+	writerQuantum   int
 	presenceMu      sync.Mutex
 	presenceDirty   map[uint64]struct{}
 	presencePeriod  time.Duration
@@ -58,7 +62,14 @@ type Hub struct {
 }
 
 func NewHub() *Hub {
-	return newHub(runtime.NumCPU() * 2)
+	h := newHub(runtime.NumCPU() * 2)
+	if h.delivery.SharedWriters {
+		h.sharedWriters = true
+		h.writerWorkers = h.delivery.WriterWorkers
+		h.writerQuantum = h.delivery.WriterQuantum
+		h.writerReady = make(chan *Client, 65536)
+	}
+	return h
 }
 
 func newHub(workerNum int) *Hub {
@@ -216,6 +227,12 @@ func (h *Hub) Run() {
 	start := func(fn func()) { h.workers.Add(1); go func() { defer h.workers.Done(); fn() }() }
 	start(h.closeWorker)
 	start(h.closeWorker)
+	if h.sharedWriters {
+		for range h.writerWorkers {
+			start(h.writerWorker)
+		}
+		start(h.writerHeartbeatWorker)
+	}
 	if !h.delivery.Batching {
 		start(h.adaptiveWorker)
 	}

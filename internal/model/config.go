@@ -13,6 +13,10 @@ type DeliveryConfig struct {
 	Batching       bool `mapstructure:"batching"`
 	Compression    bool `mapstructure:"compression"`
 	FairScheduling bool `mapstructure:"fair_scheduling"`
+	SharedWriters  bool `mapstructure:"shared_writers"`
+	WriterWorkers  int  `mapstructure:"writer_workers"`
+	WriterQuantum  int  `mapstructure:"writer_quantum"`
+	WriteTimeoutMS int  `mapstructure:"write_timeout_ms"`
 	WindowMS       int  `mapstructure:"window_ms"`
 	MaxMessages    int  `mapstructure:"max_messages"`
 	MaxBytes       int  `mapstructure:"max_bytes"`

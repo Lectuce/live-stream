@@ -113,6 +113,9 @@ type Client struct {
 	queueFullSince  atomic.Int64
 	lastGapNotice   atomic.Int64
 	lastWrittenSeq  atomic.Uint64
+	writerScheduled atomic.Bool
+	nextPingAt      atomic.Int64
+	writerDataBurst int
 }
 
 func NewClient(
@@ -128,7 +131,7 @@ func NewClient(
 	if len(initialLikeCount) > 0 {
 		likeCount = initialLikeCount[0]
 	}
-	return &Client{
+	client := &Client{
 		batchCapable:     conn != nil && conn.Subprotocol() == batchProtocol,
 		hub:              hub,
 		conn:             conn,
@@ -142,6 +145,8 @@ func NewClient(
 		control:          make(chan *websocket.PreparedMessage, controlQueueSize),
 		state:            make(chan *websocket.PreparedMessage, 1),
 	}
+	client.nextPingAt.Store(time.Now().Add(initialPingDelay(connectionID)).UnixNano())
+	return client
 }
 
 func (c *Client) trySendData(
@@ -204,6 +209,7 @@ func (c *Client) offer(frame outboundFrame, hot bool, high int) (enqueueResult, 
 	frame.enqueuedAt = time.Now()
 	c.account(frame, 1)
 	c.send <- frame
+	c.hub.scheduleWrite(c)
 	if dropped > 0 {
 		return enqueueDroppedOldest, dropped
 	}
@@ -222,6 +228,7 @@ func (c *Client) trySendControl(message *websocket.PreparedMessage) enqueueResul
 	}
 	select {
 	case c.control <- message:
+		c.hub.scheduleWrite(c)
 		return enqueueOK
 	default:
 		return enqueueFull
@@ -236,6 +243,7 @@ func (c *Client) replaceState(message *websocket.PreparedMessage) enqueueResult 
 	}
 	select {
 	case c.state <- message:
+		c.hub.scheduleWrite(c)
 		return enqueueOK
 	default:
 	}
@@ -245,6 +253,7 @@ func (c *Client) replaceState(message *websocket.PreparedMessage) enqueueResult 
 	default:
 	}
 	c.state <- message
+	c.hub.scheduleWrite(c)
 	return enqueueOK
 }
 
@@ -577,7 +586,11 @@ func (c *Client) writePrepared(message *websocket.PreparedMessage, data bool) bo
 	if data {
 		defer func() { c.hub.metrics.writeCycleDuration.observe(time.Since(started)) }()
 	}
-	err := c.conn.SetWriteDeadline(started.Add(writeWait))
+	timeout := writeWait
+	if c.hub.sharedWriters && c.hub.delivery.WriteTimeoutMS > 0 {
+		timeout = time.Duration(c.hub.delivery.WriteTimeoutMS) * time.Millisecond
+	}
+	err := c.conn.SetWriteDeadline(started.Add(timeout))
 	if data {
 		c.hub.metrics.writeDeadlineDuration.observe(time.Since(started))
 	}

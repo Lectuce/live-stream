@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,76 @@ import (
 
 	"github.com/gorilla/websocket"
 )
+
+func TestSharedWriterPoolKeepsOneReadyEntryAndFIFO(t *testing.T) {
+	c, peer := socketTestClient(t)
+	h := c.hub
+	h.sharedWriters = true
+	h.writerReady = make(chan *Client, 256)
+	h.writerWorkers = 8
+	h.writerQuantum = 4
+	const messages = 100
+	for sequence := 1; sequence <= messages; sequence++ {
+		frame, err := prepareMessage(map[string]any{"type": "danma", "room_seq": sequence})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.trySendData(frame, uint64(sequence), false, clientQueueSize); got != enqueueOK {
+			t.Fatalf("enqueue %d = %v", sequence, got)
+		}
+	}
+	if depth := len(h.writerReady); depth != 1 {
+		t.Fatalf("ready depth=%d, want one entry for one connection", depth)
+	}
+	for range h.writerWorkers {
+		h.workers.Add(1)
+		go func() { defer h.workers.Done(); h.writerWorker() }()
+	}
+	t.Cleanup(func() {
+		h.cancel()
+		h.workers.Wait()
+	})
+	_ = peer.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for sequence := 1; sequence <= messages; sequence++ {
+		var message struct {
+			Sequence int `json:"room_seq"`
+		}
+		if err := peer.ReadJSON(&message); err != nil {
+			t.Fatal(err)
+		}
+		if message.Sequence != sequence {
+			t.Fatal(fmt.Sprintf("sequence=%d, want %d", message.Sequence, sequence))
+		}
+	}
+	deadline := time.Now().Add(time.Second)
+	for c.writerScheduled.Load() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if c.writerScheduled.Load() || len(h.writerReady) != 0 || c.lastWrittenSeq.Load() != messages {
+		t.Fatalf("writer did not drain: scheduled=%v ready=%d cursor=%d", c.writerScheduled.Load(), len(h.writerReady), c.lastWrittenSeq.Load())
+	}
+}
+
+func TestSharedWriterFanoutQueuesEachConnectionOnce(t *testing.T) {
+	h := newHub(4)
+	h.sharedWriters = true
+	h.writerReady = make(chan *Client, 10000)
+	const connections = 8000
+	for index := 0; index < connections; index++ {
+		h.handleRegister(NewClient(h, nil, 1, uint64(index+1), "viewer"))
+	}
+	h.broadcastToRoom(&Message{RoomID: 1, RoomSeq: 1, Type: "danma"})
+	h.broadcastToRoom(&Message{RoomID: 1, RoomSeq: 2, Type: "danma"})
+	if got := len(h.writerReady); got != connections {
+		t.Fatalf("ready connections=%d, want %d", got, connections)
+	}
+	room := h.lookupRoom(1)
+	for client := range room.clients {
+		if len(client.send) != 2 || !client.writerScheduled.Load() {
+			t.Fatalf("connection queued=%d scheduled=%v", len(client.send), client.writerScheduled.Load())
+		}
+	}
+}
 
 func socketTestClient(t *testing.T) (*Client, *websocket.Conn) {
 	t.Helper()

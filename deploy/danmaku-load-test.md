@@ -1,6 +1,6 @@
 # 握手缓存与写入观测：部署和复测
 
-本轮代码包含房间握手缓存、MySQL 连接池限制与诊断、心跳首次错峰，以及完整写周期计时。保留每连接单独写协程；共享 writer 池仍需发送阶段 execution trace 支持后再决定。
+本轮代码包含房间握手缓存、MySQL 连接池限制与诊断、心跳首次错峰、完整写周期计时，以及有界共享 WebSocket writer 调度。共享调度默认使用 128 个 worker，每个连接在就绪队列中最多出现一次，每次最多连续处理 4 个待发项目。目标是避免一条房间消息同时唤醒 8000 个常驻写协程。
 
 ## 行为和配置
 
@@ -35,6 +35,8 @@ mysql:
 | 同接口的 ws_write_cycle_duration | 数据消息从设置 deadline 前到写入函数返回的完整耗时，包含失败尝试 |
 | 既有 ws_socket_write_duration | 数据消息 WritePreparedMessage 调用耗时，继续保留 |
 | 既有 ws_client_queue_wait_duration | 入队到写协程取出消息的时间，不能直接称为纯调度延迟 |
+| ws_writer_ready_depth / ws_writer_active | 等待共享 writer 的连接数，以及当前执行写任务的 worker 数 |
+| ws_writer_ready_overflow_total | 就绪队列容量不足的次数，正常压测应保持为 0 |
 
 新旧直方图的统计对象都是数据帧，控制和状态消息不混入。写 deadline 在 Gorilla 和底层网络实现中可能涉及不同步骤，不能仅凭方法名把它视为独立系统调用。
 

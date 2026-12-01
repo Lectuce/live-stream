@@ -68,6 +68,8 @@ type hubMetrics struct {
 	resyncRequiredTotal                                      atomic.Uint64
 	slowClientDisconnectTotal                                atomic.Uint64
 	writeErrorsTotal                                         atomic.Uint64
+	writerReadyOverflow                                      atomic.Uint64
+	writerActive                                             atomic.Int64
 	closedClientsTotal                                       atomic.Uint64
 	ackTotal                                                 atomic.Uint64
 	broadcastDuration                                        durationHistogram
@@ -116,6 +118,11 @@ type MetricsSnapshot struct {
 	ResyncRequiredTotal       uint64                    `json:"ws_resync_required_total"`
 	SlowClientDisconnectTotal uint64                    `json:"ws_slow_client_disconnect_total"`
 	WriteErrorsTotal          uint64                    `json:"ws_write_errors_total"`
+	WriterReadyDepth          int                       `json:"ws_writer_ready_depth"`
+	WriterReadyCapacity       int                       `json:"ws_writer_ready_capacity"`
+	WriterWorkers             int                       `json:"ws_writer_workers"`
+	WriterActive              int64                     `json:"ws_writer_active"`
+	WriterReadyOverflow       uint64                    `json:"ws_writer_ready_overflow_total"`
 	ClosedClientsTotal        uint64                    `json:"ws_closed_clients_total"`
 	AckTotal                  uint64                    `json:"ws_ack_total"`
 	BroadcastDuration         durationHistogramSnapshot `json:"ws_broadcast_duration"`
@@ -163,6 +170,11 @@ func (h *Hub) MetricsSnapshot() MetricsSnapshot {
 		ResyncRequiredTotal:       h.metrics.resyncRequiredTotal.Load(),
 		SlowClientDisconnectTotal: h.metrics.slowClientDisconnectTotal.Load(),
 		WriteErrorsTotal:          h.metrics.writeErrorsTotal.Load(),
+		WriterReadyDepth:          len(h.writerReady),
+		WriterReadyCapacity:       cap(h.writerReady),
+		WriterWorkers:             h.writerWorkers,
+		WriterActive:              h.metrics.writerActive.Load(),
+		WriterReadyOverflow:       h.metrics.writerReadyOverflow.Load(),
 		ClosedClientsTotal:        h.metrics.closedClientsTotal.Load(),
 		AckTotal:                  h.metrics.ackTotal.Load(),
 		BroadcastDuration:         broadcastHistogram,
@@ -269,7 +281,7 @@ func (h *Hub) metricsWorker() {
 		case <-ticker.C:
 			metrics := h.MetricsSnapshot()
 			log.Printf(
-				"ws metrics connections=%d hot_rooms=%d sampled_total=%d queue_full_total=%d dropped_oldest_total=%d control_queue_full_total=%d resync_required_total=%d slow_disconnect_total=%d write_errors_total=%d closed_clients_total=%d ack_total=%d client_queue_depth=%d",
+				"ws metrics connections=%d hot_rooms=%d sampled_total=%d queue_full_total=%d dropped_oldest_total=%d control_queue_full_total=%d resync_required_total=%d slow_disconnect_total=%d write_errors_total=%d closed_clients_total=%d ack_total=%d client_queue_depth=%d writer_ready=%d writer_active=%d writer_overflow=%d",
 				metrics.Connections,
 				metrics.HotRooms,
 				metrics.SampledMessagesTotal,
@@ -282,6 +294,9 @@ func (h *Hub) metricsWorker() {
 				metrics.ClosedClientsTotal,
 				metrics.AckTotal,
 				metrics.ClientQueueDepth,
+				metrics.WriterReadyDepth,
+				metrics.WriterActive,
+				metrics.WriterReadyOverflow,
 			)
 		}
 	}
