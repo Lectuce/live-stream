@@ -60,6 +60,16 @@ func (c *Client) rememberGap(after, latest uint64) {
 			gap.latest = max(gap.latest, previous.latest)
 		}
 		if c.pendingGap.CompareAndSwap(previous, &gap) {
+			if previous == nil {
+				if c.hub.sharedWriters {
+					c.hub.scheduleWrite(c)
+				} else {
+					select {
+					case c.gapWake <- struct{}{}:
+					default:
+					}
+				}
+			}
 			return
 		}
 	}
@@ -88,6 +98,7 @@ func (c *Client) sendDeferredGap() bool {
 
 type Client struct {
 	pendingGap                  atomic.Pointer[replayGap]
+	queuedPolicies              atomic.Int32
 	batchCapable                bool
 	queuedMessages, queuedBytes atomic.Int64
 	hub                         *Hub
@@ -109,11 +120,14 @@ type Client struct {
 	closeOnce       sync.Once
 	closing         atomic.Bool
 	lastAck         atomic.Uint64
-	queueFullStreak atomic.Uint32
-	queueFullSince  atomic.Int64
+	pressureSince   time.Time // protected by sendMu
+	pressureCursor  uint64
+	pressureStrikes uint32
+	gapWake         chan struct{}
 	lastGapNotice   atomic.Int64
 	lastWrittenSeq  atomic.Uint64
 	writerScheduled atomic.Bool
+	writerReadyAt   time.Time // handed off to the worker through writerReady
 	nextPingAt      atomic.Int64
 	writerDataBurst int
 }
@@ -141,9 +155,12 @@ func NewClient(
 		initialLikeCount: likeCount,
 		connectionID:     connectionID,
 		fanoutShard:      int(connectionID % fanoutShardCount),
-		send:             make(chan outboundFrame, clientQueueSize),
+		send:             make(chan outboundFrame, clientQueueSize+controlQueueSize),
 		control:          make(chan *websocket.PreparedMessage, controlQueueSize),
 		state:            make(chan *websocket.PreparedMessage, 1),
+	}
+	if !hub.sharedWriters {
+		client.gapWake = make(chan struct{}, 1)
 	}
 	client.nextPingAt.Store(time.Now().Add(initialPingDelay(connectionID)).UnixNano())
 	return client
@@ -161,7 +178,11 @@ func (c *Client) trySendData(
 
 // The writer and eviction path each release only frames they receive.
 func (c *Client) account(f outboundFrame, sign int64) {
-	if f.wire != nil && c.hub.delivery.Batching {
+	if f.wire != nil {
+		if f.wire.policy {
+			c.queuedPolicies.Add(int32(sign))
+			return
+		}
 		c.queuedMessages.Add(sign * int64(f.wire.count))
 		c.queuedBytes.Add(sign * int64(f.wire.bytes))
 	}
@@ -173,51 +194,67 @@ func (c *Client) offer(frame outboundFrame, hot bool, high int) (enqueueResult, 
 	if c.sendClosed || c.closing.Load() {
 		return enqueueClosed, 0
 	}
-	limit := cap(c.send)
+	// Ordered policy transitions share the data FIFO, with reserved slots so
+	// that a full data queue can still deliver a change in replay policy.
+	if frame.wire != nil && frame.wire.policy {
+		if len(c.send) == cap(c.send) {
+			return enqueuePolicyLost, 0
+		}
+		c.queueFrame(frame, time.Now())
+		return enqueueOK, 0
+	}
+	limit := min(clientQueueSize, cap(c.send))
 	if hot && high > 0 {
 		limit = min(limit, high)
 	}
 	var dropped uint64
 	var count, size int64
-	bounded := frame.wire != nil && c.hub.delivery.Batching
+	bounded := frame.wire != nil
 	if bounded {
 		count = int64(frame.wire.count)
 		size = int64(frame.wire.bytes)
-		if size > int64(c.hub.delivery.QueueBytes) {
+		if size > int64(c.hub.delivery.QueueBytes) || count > int64(limit) {
+			c.noteDropped(frame)
 			return enqueueFull, 0
 		}
 	}
 	for len(c.send) >= limit || (bounded && (c.queuedMessages.Load()+count > int64(limit) || c.queuedBytes.Load()+size > int64(c.hub.delivery.QueueBytes))) {
-		if frame.wire != nil && frame.wire.policy {
-			return enqueuePolicyLost, dropped
+		if c.queuedPolicies.Load() > 0 {
+			// Evicting the oldest frame could remove an ordering barrier.
+			c.noteDropped(frame)
+			c.checkStalled(time.Now())
+			return enqueueFull, dropped
 		}
 		select {
 		case old := <-c.send:
 			c.account(old, -1)
-			if old.wire != nil && old.wire.policy {
-				return enqueuePolicyLost, dropped
-			}
+			c.noteDropped(old)
 			if old.wire != nil {
 				dropped += uint64(old.wire.count)
 			} else {
 				dropped++
 			}
 		default:
+			c.noteDropped(frame)
 			return enqueueFull, dropped
 		}
 	}
-	frame.enqueuedAt = time.Now()
+	now := time.Now()
+	c.queueFrame(frame, now)
+	if dropped > 0 {
+		c.checkStalled(now)
+		return enqueueDroppedOldest, dropped
+	}
+	c.pressureStrikes = 0
+	return enqueueOK, 0
+}
+
+// Called with sendMu held and a free FIFO slot.
+func (c *Client) queueFrame(frame outboundFrame, now time.Time) {
+	frame.enqueuedAt = now
 	c.account(frame, 1)
 	c.send <- frame
 	c.hub.scheduleWrite(c)
-	if dropped > 0 {
-		return enqueueDroppedOldest, dropped
-	}
-	if len(c.send) < cap(c.send)/2 && c.queueFullStreak.Load() != 0 {
-		c.queueFullStreak.Store(0)
-		c.queueFullSince.Store(0)
-	}
-	return enqueueOK, 0
 }
 
 func (c *Client) trySendControl(message *websocket.PreparedMessage) enqueueResult {
@@ -257,32 +294,32 @@ func (c *Client) replaceState(message *websocket.PreparedMessage) enqueueResult 
 	return enqueueOK
 }
 
-// recordQueueFull 用于区分短时突发流量和持续缓慢的连接。
-// 首次丢弃实时事件时发送一次重新同步提示；只有队列持续处于高水位时
-// 才会关闭套接字。
-func (c *Client) recordQueuePressure(
-	now time.Time,
-	strikeLimit uint32,
-	grace time.Duration,
-) (notifyGap, disconnect bool) {
-	nowNanos := now.UnixNano()
-	if c.queueFullSince.Load() == 0 {
-		c.queueFullSince.CompareAndSwap(0, nowNanos)
+// Replay uses an exclusive lower bound. Keep the actual evicted range,
+// including all business messages in a batch.
+func (c *Client) noteDropped(frame outboundFrame) {
+	first, last := frame.roomSeq, frame.roomSeq
+	if frame.wire != nil {
+		first, last = frame.wire.first, frame.wire.last
 	}
-	streak := c.queueFullStreak.Add(1)
-	for {
-		lastNotice := c.lastGapNotice.Load()
-		if lastNotice != 0 && nowNanos-lastNotice < int64(gapNoticeInterval) {
-			break
-		}
-		if c.lastGapNotice.CompareAndSwap(lastNotice, nowNanos) {
-			notifyGap = true
-			break
-		}
+	if first > 0 {
+		c.rememberGap(first-1, last)
 	}
-	since := c.queueFullSince.Load()
-	disconnect = streak >= strikeLimit || (since > 0 && nowNanos-since >= int64(grace))
-	return notifyGap, disconnect
+}
+
+// Called under sendMu after a full queue causes a drop. Both conditions must hold
+// during the same period without a successful data write.
+func (c *Client) checkStalled(now time.Time) {
+	cursor := c.lastWrittenSeq.Load()
+	if c.pressureStrikes == 0 || c.pressureCursor != cursor {
+		c.pressureSince = now
+		c.pressureCursor = cursor
+		c.pressureStrikes = 0
+	}
+	c.pressureStrikes++
+	if c.pressureStrikes >= c.hub.adaptive.slowStrikeLimit && now.Sub(c.pressureSince) >= c.hub.adaptive.slowGrace {
+		c.hub.metrics.slowClientDisconnectTotal.Add(1)
+		c.hub.requestClientClose(c, 4001, "send_queue_stalled")
+	}
 }
 
 func (c *Client) closeSend() {
@@ -587,7 +624,7 @@ func (c *Client) writePrepared(message *websocket.PreparedMessage, data bool) bo
 		defer func() { c.hub.metrics.writeCycleDuration.observe(time.Since(started)) }()
 	}
 	timeout := writeWait
-	if c.hub.sharedWriters && c.hub.delivery.WriteTimeoutMS > 0 {
+	if c.hub.delivery.WriteTimeoutMS > 0 {
 		timeout = time.Duration(c.hub.delivery.WriteTimeoutMS) * time.Millisecond
 	}
 	err := c.conn.SetWriteDeadline(started.Add(timeout))
@@ -606,20 +643,16 @@ func (c *Client) writePrepared(message *websocket.PreparedMessage, data bool) bo
 }
 
 func (c *Client) writeData(frame outboundFrame) bool {
-	if !frame.enqueuedAt.IsZero() {
-		c.hub.metrics.clientQueueWaitDuration.observe(time.Since(frame.enqueuedAt))
-	}
 	c.account(frame, -1)
+	if !frame.enqueuedAt.IsZero() {
+		wait := time.Since(frame.enqueuedAt)
+		c.hub.metrics.clientQueueWaitDuration.observe(wait)
+		if frame.wire != nil && !frame.wire.policy && wait > time.Duration(c.hub.delivery.QueueAgeMS)*time.Millisecond {
+			c.hub.metrics.lateMessages.Add(uint64(frame.wire.count))
+		}
+	}
 	if frame.wire != nil && frame.wire.policy {
 		return c.writePrepared(frame.message, false)
-	}
-	if frame.wire != nil && c.hub.delivery.Batching && time.Since(frame.enqueuedAt) > time.Duration(c.hub.delivery.QueueAgeMS)*time.Millisecond {
-		c.hub.metrics.expiredMessages.Add(uint64(frame.wire.count))
-		if hint := c.hub.resyncFrame(c, c.lastWrittenSeq.Load(), frame.roomSeq); hint != nil {
-			c.writePrepared(hint, false)
-		}
-		c.closeConnectionWithReason(4001, "resync_required")
-		return false
 	}
 	if c.hub.delivery.Compression {
 		c.conn.EnableWriteCompression(frame.wire != nil && frame.wire.bytes >= c.hub.delivery.CompressBytes)
@@ -646,10 +679,16 @@ func (c *Client) writePump() {
 		return true
 	}
 	data, control, state := c.send, c.control, c.state
+	var gapTimer *time.Timer
+	defer func() {
+		if gapTimer != nil {
+			gapTimer.Stop()
+		}
+	}()
 	priorityBurst := 0
 	dataBurst := 0
 	for data != nil || control != nil || state != nil {
-		if c.hub.delivery.Batching && !c.sendDeferredGap() {
+		if !c.sendDeferredGap() {
 			return
 		}
 		select {
@@ -726,7 +765,17 @@ func (c *Client) writePump() {
 			continue
 		default:
 		}
+		var gapDue <-chan time.Time
+		if c.pendingGap.Load() != nil {
+			if gapTimer == nil {
+				gapTimer = time.NewTimer(gapNoticeInterval)
+			}
+			gapTimer.Reset(time.Until(time.Unix(0, c.lastGapNotice.Load()).Add(gapNoticeInterval)))
+			gapDue = gapTimer.C
+		}
 		select {
+		case <-gapDue:
+		case <-c.gapWake:
 		case <-c.hub.ctx.Done():
 			return
 		case <-heartbeat.C:

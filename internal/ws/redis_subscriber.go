@@ -21,12 +21,15 @@ func StartRedisSubscriber(ctx context.Context, hub *Hub) error {
 
 	messageChan := pubSub.Channel()
 	var batches *roomBatcher
+	var fanoutDone <-chan struct{}
 	var deadline, policyTick <-chan time.Time
 	if hub.delivery.Batching {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		policyTick = ticker.C
+		fanoutDone = hub.fanoutDone
 		batches = newRoomBatcher(hub)
+		batches.stop = ctx.Done()
 		defer batches.close()
 	}
 
@@ -40,6 +43,8 @@ func StartRedisSubscriber(ctx context.Context, hub *Hub) error {
 				batches.flushRoom(head.Value.(*pendingBatch).id)
 			}
 			hub.evaluatePolicies(now)
+		case <-fanoutDone:
+			batches.flushIdleRooms()
 		case <-deadline:
 			batches.expire(time.Now())
 		case <-ctx.Done():

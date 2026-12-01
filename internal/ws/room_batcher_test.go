@@ -81,7 +81,7 @@ func TestMixedRoomBatchDelivery(t *testing.T) {
 		viewers = append(viewers, viewer{peer, c, wire, dialer.EnableCompression})
 	}
 	room := h.lookupRoom(7)
-	room.policy.batching = true
+	room.fanoutPending.Store(1)
 	b := newRoomBatcher(h)
 	defer b.close()
 	for _, seq := range []uint64{11, 15} {
@@ -146,7 +146,7 @@ func TestMixedRoomBatchDelivery(t *testing.T) {
 func TestBatchWindowAndRoomReplacement(t *testing.T) {
 	h := newHub(1)
 	room := &Room{}
-	room.policy.batching = true
+	room.fanoutPending.Store(1)
 	b := newRoomBatcher(h)
 	defer b.close()
 	now := time.Now()
@@ -192,7 +192,7 @@ func TestBatchEvictionCountsBusinessMessages(t *testing.T) {
 	h.enqueueWire(c, f, false)
 	next := &wireFrame{count: 2, bytes: 70, first: 4, last: 6}
 	h.enqueueWire(c, next, false)
-	if c.queuedBytes.Load() != 70 || c.queuedMessages.Load() != 2 || h.metrics.droppedOldestTotal.Load() != 3 || len(c.control) != 1 {
+	if c.queuedBytes.Load() != 70 || c.queuedMessages.Load() != 2 || h.metrics.droppedOldestTotal.Load() != 3 || c.pendingGap.Load() == nil || *c.pendingGap.Load() != (replayGap{0, 3}) {
 		t.Fatal("eviction/notification mismatch")
 	}
 	c.closeSend()
@@ -206,7 +206,7 @@ func TestIdleDeadlineAndDeferredRecovery(t *testing.T) {
 	b := newRoomBatcher(h)
 	defer b.close()
 	room := &Room{}
-	room.policy.batching = true
+	room.fanoutPending.Store(1)
 	b.add(room, 7, encodedDanma{raw: json.RawMessage(`{}`), seq: 1}, time.Now())
 	select {
 	case <-b.deadline():
@@ -229,6 +229,18 @@ func TestIdleDeadlineAndDeferredRecovery(t *testing.T) {
 	}
 	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
 	if err := peer.ReadJSON(&hint); err != nil || hint.After != 10 || hint.Latest != 25 {
+		t.Fatal(hint, err)
+	}
+	c.rememberGap(30, 40)
+	c.rememberGap(38, 51)
+	if !c.sendDeferredGap() || c.hub.metrics.resyncRequiredTotal.Load() != 1 || c.pendingGap.Load() == nil {
+		t.Fatal("second notice escaped rate limit or its range was discarded")
+	}
+	c.lastGapNotice.Store(time.Now().Add(-gapNoticeInterval).UnixNano())
+	if !c.sendDeferredGap() {
+		t.Fatal("deferred recovery failed")
+	}
+	if err := peer.ReadJSON(&hint); err != nil || hint.After != 30 || hint.Latest != 51 {
 		t.Fatal(hint, err)
 	}
 }
@@ -304,5 +316,73 @@ func BenchmarkRoomBatchFanout8000(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestBatchFlushesOnLastShardCompletion(t *testing.T) {
+	h := newHub(1)
+	h.delivery.Batching = true
+	h.delivery.WindowMS = 100
+	room := &Room{}
+	b := newRoomBatcher(h)
+	defer b.close()
+	add := func(seq uint64) { b.add(room, 1, encodedDanma{raw: json.RawMessage("{}"), seq: seq}, time.Now()) }
+	add(2)
+	if room.fanoutPending.Load() != fanoutShardCount || b.order.Len() != 0 {
+		t.Fatal("idle room held first message")
+	}
+	add(5)
+	add(9)
+	if b.order.Len() != 1 || len(h.broadcastQueues[0]) != fanoutShardCount {
+		t.Fatal("did not collect behind first fanout")
+	}
+	// Start the real broadcast worker only now, so all three arrivals are deterministic.
+	h.workers.Go(func() { h.broadcastWorker(h.broadcastQueues[0]) })
+	defer func() { h.cancel(); h.workers.Wait() }()
+	select {
+	case <-h.fanoutDone:
+		b.flushIdleRooms()
+	case <-time.After(time.Second):
+		t.Fatal("no completion wakeup")
+	}
+	if b.order.Len() != 0 || h.metrics.batchCount.Load() != 1 || h.metrics.batchedMessages.Load() != 2 {
+		t.Fatal("completion did not flush both waiting messages")
+	}
+}
+
+func TestOversizedIncomingFrameKeepsQueueAndMergesReplayGap(t *testing.T) {
+	h := newHub(1)
+	h.delivery.QueueBytes = 10
+	c := NewClient(h, nil, 1, 1, "")
+	h.enqueueWire(c, &wireFrame{first: 2, last: 2, count: 1, bytes: 5}, false)
+	for _, seq := range []uint64{5, 9} {
+		h.enqueueWire(c, &wireFrame{first: seq, last: seq, count: 1, bytes: 20}, false)
+	}
+	gap := c.pendingGap.Load()
+	if gap == nil || *gap != (replayGap{4, 9}) || len(c.send) != 1 || (<-c.send).roomSeq != 2 || h.metrics.droppedIncoming.Load() != 2 || h.metrics.droppedOldestTotal.Load() != 0 || c.isClosing() {
+		t.Fatal("oversized frames changed retained data, drop counts or replay range")
+	}
+}
+
+func TestFullDataQueueRetainsOrderedPolicy(t *testing.T) {
+	h := newHub(1)
+	c := NewClient(h, nil, 1, 1, "")
+	for i := 1; i <= clientQueueSize; i++ {
+		seq := uint64(i)
+		h.enqueueWire(c, &wireFrame{first: seq, last: seq, count: 1}, false)
+	}
+	h.enqueueWire(c, &wireFrame{policy: true}, false)
+	seq := uint64(clientQueueSize + 1)
+	h.enqueueWire(c, &wireFrame{first: seq, last: seq, count: 1}, false)
+	if c.isClosing() || len(c.send) != clientQueueSize+1 || c.pendingGap.Load() == nil || *c.pendingGap.Load() != (replayGap{seq - 1, seq}) {
+		t.Fatal("data pressure lost policy or closed client")
+	}
+	for i := 1; i <= clientQueueSize; i++ {
+		if (<-c.send).roomSeq != uint64(i) {
+			t.Fatal("out of order")
+		}
+	}
+	if !(<-c.send).wire.policy {
+		t.Fatal("missing policy barrier")
 	}
 }

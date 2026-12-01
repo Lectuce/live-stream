@@ -16,6 +16,7 @@ func (h *Hub) scheduleWrite(client *Client) {
 	if !client.writerScheduled.CompareAndSwap(false, true) {
 		return
 	}
+	client.writerReadyAt = time.Now()
 	select {
 	case h.writerReady <- client:
 	case <-h.ctx.Done():
@@ -33,15 +34,17 @@ func (h *Hub) writerWorker() {
 		case <-h.ctx.Done():
 			return
 		case client := <-h.writerReady:
+			h.metrics.writerReadyWait.observe(time.Since(client.writerReadyAt))
 			h.metrics.writerActive.Add(1)
 			alive := client.writeQuantum(h.writerQuantum)
 			h.metrics.writerActive.Add(-1)
-			client.writerScheduled.Store(false)
 			if !alive {
 				client.closeConnection()
+				client.writerScheduled.Store(false)
 				client.signalUnregister()
 				continue
 			}
+			client.writerScheduled.Store(false)
 			if client.hasWriteWork(time.Now()) {
 				h.scheduleWrite(client)
 			}

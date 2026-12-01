@@ -15,6 +15,7 @@ import (
 )
 
 type Room struct {
+	fanoutPending   atomic.Int64 // submitted shards still traversing connection queues
 	snapshotCounter *atomic.Uint64
 	shardSnapshots  [fanoutShardCount][]*Client
 	shardDirty      [fanoutShardCount]bool
@@ -39,6 +40,7 @@ type fanoutJob struct {
 }
 
 type Hub struct {
+	fanoutDone      chan struct{} // coalesced wakeup for the subscriber-owned batcher
 	delivery        model.DeliveryConfig
 	workers         sync.WaitGroup
 	closeQueue      chan closeRequest
@@ -82,6 +84,7 @@ func newHub(workerNum int) *Hub {
 		queues[i] = make(chan fanoutJob, 4096)
 	}
 	return &Hub{
+		fanoutDone:      make(chan struct{}, 1),
 		delivery:        deliverySettings(),
 		rooms:           make(map[uint64]*Room),
 		closeQueue:      make(chan closeRequest, 256),
@@ -134,6 +137,7 @@ func (h *Hub) broadcastWorker(queue <-chan fanoutJob) {
 			h.metrics.dispatchWait.observe(time.Since(job.queuedAt))
 			h.broadcastGroup(job)
 			h.metrics.fanoutShardDuration.observe(time.Since(startedAt))
+			h.finishShards(job.room, 1)
 		}
 	}
 }
@@ -192,6 +196,9 @@ func (h *Hub) submitGroup(room *Room, roomID uint64, items []encodedDanma, stop 
 
 func (h *Hub) submitFanout(room *Room, roomID uint64, group *wireGroup, stop <-chan struct{}) bool {
 	hot := h.roomIsHot(roomID)
+	if h.delivery.Batching {
+		room.fanoutPending.Add(fanoutShardCount)
+	}
 	for shard := 0; shard < fanoutShardCount; shard++ {
 		queue := h.broadcastQueues[h.broadcastQueueIndex(roomID, shard)]
 		queuedAt := time.Now()
@@ -205,12 +212,23 @@ func (h *Hub) submitFanout(room *Room, roomID uint64, group *wireGroup, stop <-c
 		}:
 			h.metrics.enqueueWait.observe(time.Since(queuedAt))
 		case <-stop:
+			h.finishShards(room, fanoutShardCount-shard)
 			return false
 		case <-h.ctx.Done():
+			h.finishShards(room, fanoutShardCount-shard)
 			return false
 		}
 	}
 	return true
+}
+
+func (h *Hub) finishShards(room *Room, count int) {
+	if h.delivery.Batching && room.fanoutPending.Add(-int64(count)) == 0 {
+		select {
+		case h.fanoutDone <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (h *Hub) broadcastQueueIndex(roomID uint64, shard int) int {
@@ -596,14 +614,13 @@ func (h *Hub) enqueueClientCount(client *Client, message *websocket.PreparedMess
 }
 func (h *Hub) enqueueWire(client *Client, f *wireFrame, hot bool) uint64 {
 	var enqueued uint64
-	// Capture the recovery start before eviction; a concurrent writer may advance afterwards.
-	before := client.lastWrittenSeq.Load()
 	result, dropped := client.offer(outboundFrame{message: f.message, roomSeq: f.last, wire: f}, hot, h.adaptive.queueHighWatermark)
 	if dropped > 0 {
 		h.metrics.droppedOldestTotal.Add(dropped)
 	}
-	if result == enqueuePolicyLost || (f.policy && result == enqueueFull) {
-		h.requestClientClose(client, 4001, "resync_required")
+	if result == enqueuePolicyLost {
+		h.metrics.controlQueueFullTotal.Add(1)
+		h.requestClientClose(client, 4001, "policy_queue_full")
 		return 0
 	}
 	switch result {
@@ -616,31 +633,8 @@ func (h *Hub) enqueueWire(client *Client, f *wireFrame, hot bool) uint64 {
 		if result == enqueueDroppedOldest {
 			enqueued = uint64(f.count)
 		}
-		notifyGap, disconnect := client.recordQueuePressure(
-			time.Now(),
-			h.adaptive.slowStrikeLimit,
-			h.adaptive.slowGrace,
-		)
-		if !notifyGap && h.delivery.Batching {
-			client.rememberGap(before, f.last)
-		}
-		if notifyGap {
-			latest := f.last
-			if gap := client.pendingGap.Swap(nil); gap != nil {
-				before = min(before, gap.after)
-				latest = max(latest, gap.latest)
-			}
-			h.metrics.resyncRequiredTotal.Add(1)
-			if frame := h.resyncFrame(client, before, latest); frame != nil {
-				if result := client.trySendControl(frame); result == enqueueFull {
-					h.metrics.controlQueueFullTotal.Add(1)
-					disconnect = true
-				}
-			}
-		}
-		if disconnect {
-			h.metrics.slowClientDisconnectTotal.Add(1)
-			h.requestClientClose(client, 4001, "resync_required")
+		if result == enqueueFull {
+			h.metrics.droppedIncoming.Add(uint64(f.count))
 		}
 	}
 	return enqueued

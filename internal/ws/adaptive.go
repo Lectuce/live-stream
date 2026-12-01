@@ -23,21 +23,18 @@ type adaptiveSettings struct {
 }
 
 type roomAdaptiveState struct {
-	batching               bool
-	batchAbove, batchBelow int
-	batchChanged           time.Time
-	above, below           int
-	changedAt              time.Time
-	replayAfter            uint64
-	windowStarted          time.Time
-	windowCount            uint64
-	sampleCounter          uint64
-	sourceQPS              float64
-	fanoutQPS              float64
-	sampleStride           int
-	hot                    bool
-	lastPresence           time.Time
-	latestSeq              uint64
+	above, below  int
+	changedAt     time.Time
+	replayAfter   uint64
+	windowStarted time.Time
+	windowCount   uint64
+	sampleCounter uint64
+	sourceQPS     float64
+	fanoutQPS     float64
+	sampleStride  int
+	hot           bool
+	lastPresence  time.Time
+	latestSeq     uint64
 }
 
 type deliveryPolicySnapshot struct {
@@ -163,25 +160,6 @@ func (h *Hub) evaluatePolicies(now time.Time) {
 			continue
 		}
 		s.sourceQPS = float64(s.windowCount) / elapsed
-		if h.delivery.Batching {
-			if s.sourceQPS >= float64(h.delivery.MinRate) {
-				s.batchAbove++
-				s.batchBelow = 0
-			} else if s.sourceQPS < float64(h.delivery.MinRate)*0.7 {
-				s.batchBelow++
-				s.batchAbove = 0
-			} else {
-				s.batchAbove = 0
-				s.batchBelow = 0
-			}
-			if !s.batching && s.batchAbove >= 2 {
-				s.batching = true
-				s.batchChanged = now
-			}
-			if s.batching && s.batchBelow >= 3 && now.Sub(s.batchChanged) >= 5*time.Second {
-				s.batching = false
-			}
-		}
 		current := s.sourceQPS * float64(len(r.clients))
 		s.fanoutQPS = .25*current + .75*s.fanoutQPS
 		s.windowCount = 0

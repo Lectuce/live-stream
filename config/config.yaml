@@ -30,14 +30,13 @@ danmaku:
     batching: true
     compression: true
     fair_scheduling: true
-    shared_writers: true
+    shared_writers: false
     writer_workers: 128
     writer_quantum: 4
     write_timeout_ms: 1000
     window_ms: 50
     max_messages: 16
     max_bytes: 16384
-    min_rate: 4
     compress_bytes: 1024
     queue_bytes: 262144
     queue_age_ms: 2000

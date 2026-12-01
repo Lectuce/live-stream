@@ -20,7 +20,6 @@ type DeliveryConfig struct {
 	WindowMS       int  `mapstructure:"window_ms"`
 	MaxMessages    int  `mapstructure:"max_messages"`
 	MaxBytes       int  `mapstructure:"max_bytes"`
-	MinRate        int  `mapstructure:"min_rate"`
 	CompressBytes  int  `mapstructure:"compress_bytes"`
 	QueueBytes     int  `mapstructure:"queue_bytes"`
 	QueueAgeMS     int  `mapstructure:"queue_age_ms"`

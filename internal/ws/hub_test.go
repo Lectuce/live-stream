@@ -193,7 +193,7 @@ func TestTrySendDistinguishesFullAndClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for i := 0; i < cap(client.send); i++ {
+	for i := 0; i < clientQueueSize; i++ {
 		if result := client.trySendData(data, 0, false, cap(client.send)); result != enqueueOK {
 			t.Fatalf("trySend() = %v before queue was full", result)
 		}
@@ -235,8 +235,8 @@ func TestQueueFullAllowsBurstThenClosesPersistentSlowClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < cap(client.send); i++ {
-		client.send <- outboundFrame{message: data}
+	for i := 0; i < clientQueueSize; i++ {
+		client.send <- outboundFrame{message: data, roomSeq: uint64(i + 1)}
 	}
 
 	hub.broadcastToRoom(&Message{RoomID: 1, Type: "danma", Content: "overflow"})
@@ -246,15 +246,25 @@ func TestQueueFullAllowsBurstThenClosesPersistentSlowClient(t *testing.T) {
 	if client.isClosing() {
 		t.Fatal("a single queue-full event closed the client")
 	}
-	if got := len(client.control); got != 1 {
-		t.Fatalf("resync control messages = %d, want 1", got)
-	}
-	if got := hub.metrics.resyncRequiredTotal.Load(); got != 1 {
-		t.Fatalf("resync required total = %d, want 1", got)
+	if gap := client.pendingGap.Load(); gap == nil || *gap != (replayGap{0, 1}) {
+		t.Fatalf("expected gap covering first eviction, got %v", gap)
 	}
 
 	for i := 1; i < int(hub.adaptive.slowStrikeLimit); i++ {
 		hub.broadcastToRoom(&Message{RoomID: 1, Type: "danma", Content: "persistent-overflow"})
+	}
+	if client.isClosing() {
+		t.Fatal("a short burst exhausted strikes before the grace period")
+	}
+	client.pressureSince = time.Now().Add(-hub.adaptive.slowGrace)
+	client.lastWrittenSeq.Store(1)
+	hub.broadcastToRoom(&Message{RoomID: 1, Type: "danma", Content: "progress"})
+	if client.isClosing() || client.pressureStrikes != 1 {
+		t.Fatal("recent write did not reset the stalled period")
+	}
+	client.pressureSince = time.Now().Add(-hub.adaptive.slowGrace)
+	for i := 1; i < int(hub.adaptive.slowStrikeLimit); i++ {
+		hub.broadcastToRoom(&Message{RoomID: 1, Type: "danma", Content: "stalled"})
 	}
 	if !client.isClosing() {
 		t.Fatal("persistently queue-full client was not marked closing")

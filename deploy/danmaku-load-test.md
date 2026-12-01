@@ -1,6 +1,6 @@
 # 握手缓存与写入观测：部署和复测
 
-本轮代码包含房间握手缓存、MySQL 连接池限制与诊断、心跳首次错峰、完整写周期计时，以及有界共享 WebSocket writer 调度。共享调度默认使用 128 个 worker，每个连接在就绪队列中最多出现一次，每次最多连续处理 4 个待发项目。目标是避免一条房间消息同时唤醒 8000 个常驻写协程。
+本轮代码包含房间握手缓存、MySQL 连接池限制与诊断、心跳首次错峰、完整写周期计时，以及有界共享 WebSocket writer 调度。服务端默认使用每连接写协程。开启共享调度后使用 128 个 worker，每个连接在就绪队列中最多出现一次，每次最多连续处理 4 个待发项目。目标是避免一条房间消息同时唤醒 8000 个常驻写协程。
 
 ## 行为和配置
 
@@ -36,9 +36,12 @@ mysql:
 | 既有 ws_socket_write_duration | 数据消息 WritePreparedMessage 调用耗时，继续保留 |
 | 既有 ws_client_queue_wait_duration | 入队到写协程取出消息的时间，不能直接称为纯调度延迟 |
 | ws_writer_ready_depth / ws_writer_active | 等待共享 writer 的连接数，以及当前执行写任务的 worker 数 |
+| ws_writer_ready_wait_duration | 连接进入共享 writer 就绪队列，到 worker 取出它的等待直方图，每轮重新入队单独计数 |
+| ws_late_dequeued_messages_total | 取出时超过 queue_age_ms 的业务弹幕条数，按每个观众累计，随后继续写出 |
+| ws_dropped_oldest_total / ws_dropped_incoming_total | 实际淘汰的旧弹幕 / 实际未能入队的新弹幕，批次按业务条数计 |
 | ws_writer_ready_overflow_total | 就绪队列容量不足的次数，正常压测应保持为 0 |
 
-新旧直方图的统计对象都是数据帧，控制和状态消息不混入。写 deadline 在 Gorilla 和底层网络实现中可能涉及不同步骤，不能仅凭方法名把它视为独立系统调用。
+writer 就绪等待按连接每次出队统计，可能包含控制消息和心跳。客户端发送队列等待按取出的帧统计。写 deadline 在 Gorilla 和底层网络实现中可能涉及不同步骤，不能仅凭方法名把它视为独立系统调用。
 
 ## 服务器启动和复测
 
@@ -57,15 +60,22 @@ curl --fail --max-time 5 http://127.0.0.1:6060/debug/mysql/metrics
 curl --fail --max-time 5 http://127.0.0.1:6060/debug/ws/handshake
 ```
 
-先独立测试一个发送端：
+### 两个发送端对照
+
+固定同一版本、8000 个连接、每个发送端每 2 秒发一条。第一组把 `batching` 和 `compression` 关闭，保留公平调度，设置 `shared_writers` 为 `false`。用上面的命令重启，在另一个终端执行以下命令。第二组只将 `shared_writers` 改为 `true`，重启并独立运行同一命令。两组都使用 1000ms 数据写截止时间。每次单独调用脚本会创建新房间，下一轮开始前确认上一轮连接退出且消费积压已经清空。两组各重复至少三次，交替先后顺序。
 
 ```bash
-bash scripts/loopback-load-test.sh \
-  --connections 8000 --active-clients 1 --modes active \
-  --duration 2m --drain 30s --warmup 10s --max-p95-latency 500ms
+bash scripts/loopback-load-test.sh --connections 8000 --active-clients 2 --modes active \
+  --send-interval 2s --duration 2m --drain 30s --warmup 10s --max-p95-latency 500ms
 ```
 
-确认上一轮进程已经结束，连接退出、队列和上游积压清理后，再独立测试两个发送端。以脚本实际打印的结果目录为准，保留 before/after、FINAL 和资源日志。不要加入 continue-on-failure。
+对照 FINAL 行的实时送达数、逐条实时 P95、连接数、拒绝数和断连数。就绪等待能说明共享 worker 的排队时间，另开一轮按下一节抓发送阶段 trace。选择在相同送达率下稳定降低 P95 的写入模式。
+
+### 提高发送速率和评估压缩
+
+固定选定的 writer，分别独立运行 2、5、10、20 个发送端，将命令中的 `--active-clients` 改为对应数值。先测关闭聚合和压缩的基线，再只开聚合，最后保持同样负载和聚合设置单独开关压缩。记录每轮实际平均批次大小（批内弹幕增量 ÷ 批次数增量）、合批覆盖率、客户端数据帧数及逐条 P95。没有批次时单独标明。压缩测量可在独立诊断轮用 `ss -tin state established '( sport = :9000 )'` 在发送阶段前后对同一批已建立连接逐个取 bytes_sent 差值并汇总，同时记录资源日志中服务端 PID 的 CPU。端口上须仅有本次观众流量，剔除非观众连接。该字节数包括这批连接的控制流量；压缩协商和批次原始大小不能代替实际传输量。
+
+每档记录发送数、接受数、拒绝数、成功建连数、完整在线时间、实时送达数与预期投递数。接受吞吐用接受数除以发送阶段秒数。8000 人全程在线、零拒绝、实时投递等于接受数乘 8000、实时 P95 ≤ 500ms 且没有持续积压，才进入候选容量。最高通过档再独立连续运行 30 分钟复核。
 
 新指标是进程累计值，需保存前后快照做差。特别注意：握手阶段和发送阶段应分别分析，测试结束时的零队列不能证明发送期间没有短暂积压；也不能把不同阶段直方图的 P95 相加。
 
@@ -92,6 +102,17 @@ go tool pprof -top /path/to/sched.pprof
 ```
 
 关注 writePump 的可运行等待、GC 停顿、网络阻塞和广播 worker 的执行时间。trace 会增加开销，因此带 trace 的运行用于诊断；最终容量应由不带 trace 的独立复测确认。当前 500～750ms 的端到端 P95 仍需实测，不能由代码修改推算收益。
+
+## 本轮写入模式短对照
+
+本机 Windows 回环建立 8000 个真实 WebSocket，Go 进程设置 GOMAXPROCS=2。Hub 直接接收按约 1 条/秒交替标记两个用户的 8 条弹幕，聚合与压缩均关闭。每次从提交给 Hub 前计时，到观众解码该条弹幕为止。每组收到 64000/64000 次有序投递。客户端和服务端在同一测试进程中。
+
+| 运行顺序 | 每连接写协程 P95 | 共享 128 个 writer P95 |
+| --- | ---: | ---: |
+| 先每连接，再共享 | 163 ms | 134 ms |
+| 先共享，再每连接 | 211 ms | 209 ms |
+
+两轮的模式间差距从约 29ms 到约 1ms。仓库继续默认使用每连接写协程。以上测量覆盖 Hub 下游的短时广播，目标机上的握手、Kafka、Redis、持续发送和发送端确认延迟仍需通过完整链路对照。
 
 ## 本地验证
 

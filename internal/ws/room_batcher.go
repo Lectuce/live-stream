@@ -30,7 +30,6 @@ func deliverySettings() model.DeliveryConfig {
 	d.WindowMS = positive(d.WindowMS, 10, 100)
 	d.MaxMessages = positive(d.MaxMessages, 16, 128)
 	d.MaxBytes = positive(d.MaxBytes, 16384, 65536)
-	d.MinRate = positive(d.MinRate, 8, 100000)
 	d.QueueBytes = positive(d.QueueBytes, 262144, 1<<24)
 	d.QueueAgeMS = positive(d.QueueAgeMS, 2000, 60000)
 	d.CompressBytes = positive(d.CompressBytes, 1024, 65536)
@@ -186,22 +185,29 @@ func (b *roomBatcher) close() {
 		b.flushRoom(e.Value.(*pendingBatch).id)
 	}
 }
+func (b *roomBatcher) flushIdleRooms() {
+	for e := b.order.Front(); e != nil; {
+		p := e.Value.(*pendingBatch)
+		e = e.Next()
+		if p.room.fanoutPending.Load() == 0 {
+			b.flushRoom(p.id)
+		}
+	}
+}
+
 func (b *roomBatcher) add(room *Room, id uint64, item encodedDanma, now time.Time) {
 	b.expire(now)
-	room.mu.RLock()
-	enabled := room.policy.batching
-	room.mu.RUnlock()
 	cfg := b.hub.delivery
 	e := b.pending[id]
 	if e != nil {
 		p := e.Value.(*pendingBatch)
-		if p.room != room || !enabled || p.size+1+len(item.raw) > cfg.MaxBytes {
+		if p.room != room || p.size+1+len(item.raw) > cfg.MaxBytes {
 			b.flushRoom(id)
 			e = nil
 		}
 	}
 	base := len(batchPrefix(id)) + 2
-	if !enabled || base+len(item.raw) >= cfg.MaxBytes || cfg.MaxMessages == 1 {
+	if (e == nil && room.fanoutPending.Load() == 0) || base+len(item.raw) >= cfg.MaxBytes || cfg.MaxMessages == 1 {
 		b.hub.submitGroup(room, id, []encodedDanma{item}, b.stop)
 		return
 	}
@@ -220,7 +226,7 @@ func (b *roomBatcher) add(room *Room, id uint64, item encodedDanma, now time.Tim
 	}
 	p.items = append(p.items, item)
 	p.size += len(item.raw)
-	if len(p.items) >= cfg.MaxMessages || p.size >= cfg.MaxBytes {
+	if room.fanoutPending.Load() == 0 || len(p.items) >= cfg.MaxMessages || p.size >= cfg.MaxBytes {
 		b.flushRoom(id)
 	}
 }
