@@ -41,7 +41,7 @@ func deliverySettings() model.DeliveryConfig {
 	d.RoomStreamBatches = positive(d.RoomStreamBatches, 1024, 16384)
 	d.RoomStreamBytes = positive(d.RoomStreamBytes, 16<<20, 256<<20)
 	d.StreamMinWindowMS = positive(d.StreamMinWindowMS, 20, 200)
-	d.StreamMaxWindowMS = positive(d.StreamMaxWindowMS, 200, 1000)
+	d.StreamMaxWindowMS = positive(d.StreamMaxWindowMS, 100, 1000)
 	if d.StreamMaxWindowMS < d.StreamMinWindowMS {
 		d.StreamMaxWindowMS = d.StreamMinWindowMS
 	}

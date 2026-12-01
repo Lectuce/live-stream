@@ -88,7 +88,7 @@ func LoadConfig() *model.Config {
 	v.SetDefault("danmaku.delivery.room_stream_batches", 1024)
 	v.SetDefault("danmaku.delivery.room_stream_bytes", 16777216)
 	v.SetDefault("danmaku.delivery.stream_min_window_ms", 20)
-	v.SetDefault("danmaku.delivery.stream_max_window_ms", 200)
+	v.SetDefault("danmaku.delivery.stream_max_window_ms", 100)
 	v.SetDefault("diagnostics.danma_trace.enabled", false)
 	v.SetDefault("diagnostics.danma_trace.path", "test-results/danma-trace.jsonl")
 	v.SetDefault("diagnostics.danma_trace.sample_per_million", 10000)

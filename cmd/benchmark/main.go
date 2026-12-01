@@ -172,11 +172,17 @@ type deliveryTracker struct {
 	mu      sync.Mutex
 	seen    map[string]struct{}
 	order   []string
+	head    int
 	lastSeq uint64
 }
 
+const maxTrackedDeliveryIDs = 4096
+
 func newDeliveryTracker() *deliveryTracker {
-	return &deliveryTracker{seen: make(map[string]struct{}), order: make([]string, 0, 8192)}
+	return &deliveryTracker{
+		seen:  make(map[string]struct{}, 128),
+		order: make([]string, 0, 128),
+	}
 }
 
 func (t *deliveryTracker) observe(message incomingMessage) bool {
@@ -188,9 +194,14 @@ func (t *deliveryTracker) observe(message incomingMessage) bool {
 		}
 		t.seen[message.MessageID] = struct{}{}
 		t.order = append(t.order, message.MessageID)
-		if len(t.order) > 8192 {
-			delete(t.seen, t.order[0])
-			t.order = t.order[1:]
+		if len(t.order)-t.head > maxTrackedDeliveryIDs {
+			delete(t.seen, t.order[t.head])
+			t.order[t.head] = ""
+			t.head++
+			if t.head >= 1024 && t.head*2 >= len(t.order) {
+				t.order = append(t.order[:0], t.order[t.head:]...)
+				t.head = 0
+			}
 		}
 	}
 	if message.RoomSeq > t.lastSeq {
@@ -861,6 +872,15 @@ func readMessages(
 	}
 }
 
+var replayHTTPClient = &http.Client{
+	Timeout: 5 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        256,
+		MaxIdleConnsPerHost: 64,
+		IdleConnTimeout:     30 * time.Second,
+	},
+}
+
 func recoverReplay(
 	ctx context.Context,
 	stats *metrics,
@@ -875,7 +895,7 @@ func recoverReplay(
 	if err != nil {
 		return afterSeq, err
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := replayHTTPClient
 	cursor := afterSeq
 	for page := 0; page < 100; page++ {
 		endpoint := fmt.Sprintf(

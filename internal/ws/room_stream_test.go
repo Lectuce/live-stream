@@ -17,7 +17,7 @@ func TestDeliverySettingsRetiresSharedWriters(t *testing.T) {
 	if d.SharedWriters {
 		t.Fatal("shared_writers must stay retired")
 	}
-	if d.StreamMinWindowMS != 20 || d.StreamMaxWindowMS != 200 {
+	if d.StreamMinWindowMS != 20 || d.StreamMaxWindowMS != 100 {
 		t.Fatalf("unexpected adaptive stream windows: %+v", d)
 	}
 }
@@ -38,18 +38,18 @@ func TestRoomStreamAdaptiveWindowRange(t *testing.T) {
 		s.mu.Unlock()
 		t.Fatalf("sparse window=%s, want 20ms", w)
 	}
-	// Moderate fanout (8000 / 0.4s = 20k/s): expands between 20ms and 200ms.
+	// Moderate fanout (8000 / 0.4s = 20k/s): expands between 20ms and 100ms.
 	s.ewmaInterval = 400 * time.Millisecond
 	mid := s.aggregationWindowLocked()
-	if mid <= 20*time.Millisecond || mid >= 200*time.Millisecond {
+	if mid <= 20*time.Millisecond || mid >= 100*time.Millisecond {
 		s.mu.Unlock()
-		t.Fatalf("mid fanout window=%s, want strictly between 20ms and 200ms", mid)
+		t.Fatalf("mid fanout window=%s, want strictly between 20ms and 100ms", mid)
 	}
-	// Heavy fanout (8000 / 0.1s = 80k/s): reaches max 200ms.
+	// Heavy fanout (8000 / 0.1s = 80k/s): reaches max 100ms.
 	s.ewmaInterval = 100 * time.Millisecond
-	if w := s.aggregationWindowLocked(); w != 200*time.Millisecond {
+	if w := s.aggregationWindowLocked(); w != 100*time.Millisecond {
 		s.mu.Unlock()
-		t.Fatalf("heavy fanout window=%s, want 200ms", w)
+		t.Fatalf("heavy fanout window=%s, want 100ms", w)
 	}
 	s.mu.Unlock()
 }

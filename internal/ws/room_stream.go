@@ -6,6 +6,12 @@ import (
 	"time"
 )
 
+var closedStreamSignal = func() chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}()
+
 // streamBatch is immutable after publication. Every client in a room points to
 // this same object; only its cursor is connection-local.
 type streamBatch struct {
@@ -24,10 +30,23 @@ type streamRead struct {
 	latestLost  uint64
 }
 
+// streamView is an immutable snapshot published on every room batch flush so
+// thousands of connection writers can read and wait lock-free.
+type streamView struct {
+	batches     []*streamBatch
+	firstPos    uint64
+	nextPos     uint64
+	latestSeq   uint64
+	evictedLast uint64
+	notify      chan struct{}
+	closed      bool
+}
+
 // roomStream is a bounded circular log of prepared room batches. Positions are
 // monotonic batch positions and are intentionally independent of room_seq.
 type roomStream struct {
 	mu           sync.Mutex
+	view         atomic.Pointer[streamView]
 	roomID       uint64
 	hub          *Hub
 	ring         []*streamBatch
@@ -50,14 +69,21 @@ type roomStream struct {
 }
 
 func newRoomStream(h *Hub, roomID uint64) *roomStream {
-	return &roomStream{
+	notify := make(chan struct{})
+	s := &roomStream{
 		roomID:  roomID,
 		hub:     h,
 		ring:    make([]*streamBatch, h.delivery.RoomStreamBatches),
 		next:    1,
-		notify:  make(chan struct{}),
+		notify:  notify,
 		pending: make([]encodedDanma, 0, h.delivery.MaxMessages),
 	}
+	s.view.Store(&streamView{
+		firstPos: 1,
+		nextPos:  1,
+		notify:   notify,
+	})
+	return s
 }
 
 func (s *roomStream) setClients(n int) {
@@ -68,9 +94,8 @@ func (s *roomStream) setClients(n int) {
 }
 
 func (s *roomStream) join() (next, latestSeq uint64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.next, s.latestSeq
+	v := s.view.Load()
+	return v.nextPos, v.latestSeq
 }
 
 func (s *roomStream) pendingStats() (messages, bytes int64) {
@@ -98,7 +123,7 @@ func (s *roomStream) aggregationWindowLocked() time.Duration {
 	var loadRatio float64
 	if clients > 0 {
 		// Estimate fanout deliveries/sec. Low fanout keeps minWindow (20ms) for
-		// snappy delivery; high fanout expands up to maxWindow (200ms) to coalesce batches.
+		// snappy delivery; high fanout expands up to maxWindow (100ms) to coalesce batches.
 		fanoutRate := float64(clients) / s.ewmaInterval.Seconds()
 		const lowFanoutRate = 10000.0
 		const highFanoutRate = 50000.0
@@ -212,8 +237,28 @@ func (s *roomStream) flushLocked() {
 	s.size++
 	s.bytes += batch.bytes
 	s.next++
-	close(s.notify)
-	s.notify = make(chan struct{})
+
+	oldNotify := s.notify
+	nextNotify := make(chan struct{})
+	s.notify = nextNotify
+	s.publishViewLocked(nextNotify)
+	close(oldNotify)
+}
+
+func (s *roomStream) publishViewLocked(notify chan struct{}) {
+	batches := make([]*streamBatch, s.size)
+	for i := 0; i < s.size; i++ {
+		batches[i] = s.ring[(s.head+i)%len(s.ring)]
+	}
+	s.view.Store(&streamView{
+		batches:     batches,
+		firstPos:    s.next - uint64(s.size),
+		nextPos:     s.next,
+		latestSeq:   s.latestSeq,
+		evictedLast: s.evictedLast,
+		notify:      notify,
+		closed:      s.closed,
+	})
 }
 
 func (s *roomStream) evictLocked() {
@@ -229,38 +274,31 @@ func (s *roomStream) evictLocked() {
 }
 
 func (s *roomStream) read(position uint64) streamRead {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	oldest := s.next - uint64(s.size)
+	v := s.view.Load()
 	result := streamRead{next: position}
-	if position < oldest {
+	if position < v.firstPos {
 		result.overwritten = true
-		result.latestLost = s.evictedLast
-		position = oldest
-		result.next = oldest
+		result.latestLost = v.evictedLast
+		position = v.firstPos
+		result.next = v.firstPos
 	}
-	if position >= s.next || s.size == 0 {
+	if position >= v.nextPos || len(v.batches) == 0 {
 		return result
 	}
-	index := (s.head + int(position-oldest)) % len(s.ring)
-	result.batch = s.ring[index]
+	result.batch = v.batches[position-v.firstPos]
 	result.next = position + 1
 	return result
 }
 
 func (s *roomStream) signal(position uint64) <-chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	oldest := s.next - uint64(s.size)
-	if position < oldest || position < s.next {
-		ready := make(chan struct{})
-		close(ready)
-		return ready
+	v := s.view.Load()
+	if position < v.firstPos || position < v.nextPos {
+		return closedStreamSignal
 	}
-	if s.closed {
+	if v.closed {
 		return nil
 	}
-	return s.notify
+	return v.notify
 }
 
 func (s *roomStream) close() {
@@ -273,5 +311,6 @@ func (s *roomStream) close() {
 	if s.timer != nil {
 		s.timer.Stop()
 	}
+	s.publishViewLocked(s.notify)
 	close(s.notify)
 }

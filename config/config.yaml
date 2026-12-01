@@ -51,7 +51,7 @@ danmaku:
     room_stream_batches: 1024
     room_stream_bytes: 16777216
     stream_min_window_ms: 20
-    stream_max_window_ms: 200
+    stream_max_window_ms: 100
   # 最近弹幕用于 WebSocket 出现缺口或重连后的快速补拉。超过该窗口时回源 MySQL。
   replay:
     max_inflight: 8
