@@ -7,12 +7,16 @@ import (
 
 	"live-stream/internal/config"
 	"live-stream/internal/dao"
+	"live-stream/internal/diagnostics"
 	"live-stream/internal/kafka"
 )
 
 // Keep the existing DAO initialization and automatic migrations in one place.
 func initializeInfrastructure(ctx context.Context) error {
 	config.LoadConfig()
+	if err := diagnostics.StartDanmaTrace(ctx, config.GlobalConfig.Diagnostics.DanmaTrace); err != nil {
+		return fmt.Errorf("start danma trace: %w", err)
+	}
 	dao.Initdb()
 	dao.InitRedis()
 	count, err := dao.ReconcileRoomLikeCounts(ctx, true)

@@ -26,6 +26,7 @@ var broadcastDurationBounds = [...]time.Duration{
 type durationHistogram struct {
 	count    atomic.Uint64
 	sumNanos atomic.Uint64
+	maxNanos atomic.Uint64
 	buckets  [len(broadcastDurationBounds) + 1]atomic.Uint64
 }
 
@@ -35,6 +36,12 @@ func (h *durationHistogram) observe(duration time.Duration) {
 	}
 	h.count.Add(1)
 	h.sumNanos.Add(uint64(duration))
+	for {
+		previous := h.maxNanos.Load()
+		if uint64(duration) <= previous || h.maxNanos.CompareAndSwap(previous, uint64(duration)) {
+			break
+		}
+	}
 	for i, upperBound := range broadcastDurationBounds {
 		if duration <= upperBound {
 			h.buckets[i].Add(1)
@@ -68,6 +75,12 @@ type hubMetrics struct {
 	resyncRequiredTotal                                                    atomic.Uint64
 	slowClientDisconnectTotal                                              atomic.Uint64
 	writeErrorsTotal                                                       atomic.Uint64
+	writeTimeoutErrors, writeResetErrors, writePeerClosedErrors            atomic.Uint64
+	writeOtherErrors, writeDataErrors, writeControlErrors                  atomic.Uint64
+	subscriberQueueDepth, subscriberQueueBytes                             atomic.Int64
+	subscriberOldestReadAt                                                 atomic.Int64
+	subscriberQueueWait, subscriberEventAge                                durationHistogram
+	subscriberQueueBlocked                                                 atomic.Uint64
 	writerReadyWait                                                        durationHistogram
 	writerReadyOverflow                                                    atomic.Uint64
 	writerActive                                                           atomic.Int64
@@ -83,6 +96,7 @@ type hubMetrics struct {
 type durationHistogramSnapshot struct {
 	Count          uint64            `json:"count"`
 	SumNanoseconds uint64            `json:"sum_nanoseconds"`
+	MaxNanoseconds uint64            `json:"max_nanoseconds"`
 	Buckets        map[string]uint64 `json:"buckets"`
 }
 
@@ -122,6 +136,18 @@ type MetricsSnapshot struct {
 	ResyncRequiredTotal       uint64                    `json:"ws_resync_required_total"`
 	SlowClientDisconnectTotal uint64                    `json:"ws_slow_client_disconnect_total"`
 	WriteErrorsTotal          uint64                    `json:"ws_write_errors_total"`
+	WriteTimeoutErrors        uint64                    `json:"ws_write_timeout_errors_total"`
+	WriteResetErrors          uint64                    `json:"ws_write_reset_errors_total"`
+	WritePeerClosedErrors     uint64                    `json:"ws_write_peer_closed_errors_total"`
+	WriteOtherErrors          uint64                    `json:"ws_write_other_errors_total"`
+	WriteDataErrors           uint64                    `json:"ws_write_data_errors_total"`
+	WriteControlErrors        uint64                    `json:"ws_write_control_errors_total"`
+	SubscriberQueueDepth      int64                     `json:"ws_subscriber_queue_depth"`
+	SubscriberQueueBytes      int64                     `json:"ws_subscriber_queue_bytes"`
+	SubscriberQueueWait       durationHistogramSnapshot `json:"ws_subscriber_queue_wait_duration"`
+	SubscriberEventAge        durationHistogramSnapshot `json:"ws_subscriber_event_age"`
+	SubscriberQueueBlocked    uint64                    `json:"ws_subscriber_queue_blocked_total"`
+	SubscriberOldestAgeNanos  int64                     `json:"ws_subscriber_oldest_age_nanoseconds"`
 	WriterReadyDepth          int                       `json:"ws_writer_ready_depth"`
 	WriterReadyCapacity       int                       `json:"ws_writer_ready_capacity"`
 	WriterWorkers             int                       `json:"ws_writer_workers"`
@@ -153,6 +179,10 @@ func (h *Hub) MetricsSnapshot() MetricsSnapshot {
 	var sizes [5]uint64
 	for i := range sizes {
 		sizes[i] = h.metrics.batchSizes[i].Load()
+	}
+	subscriberOldestAge := int64(0)
+	if readAt := h.metrics.subscriberOldestReadAt.Load(); readAt > 0 {
+		subscriberOldestAge = max(0, time.Now().UnixNano()-readAt)
 	}
 	return MetricsSnapshot{
 		InterruptedMessages:   h.metrics.interruptedMessages.Load(),
@@ -186,6 +216,18 @@ func (h *Hub) MetricsSnapshot() MetricsSnapshot {
 		ResyncRequiredTotal:       h.metrics.resyncRequiredTotal.Load(),
 		SlowClientDisconnectTotal: h.metrics.slowClientDisconnectTotal.Load(),
 		WriteErrorsTotal:          h.metrics.writeErrorsTotal.Load(),
+		WriteTimeoutErrors:        h.metrics.writeTimeoutErrors.Load(),
+		WriteResetErrors:          h.metrics.writeResetErrors.Load(),
+		WritePeerClosedErrors:     h.metrics.writePeerClosedErrors.Load(),
+		WriteOtherErrors:          h.metrics.writeOtherErrors.Load(),
+		WriteDataErrors:           h.metrics.writeDataErrors.Load(),
+		WriteControlErrors:        h.metrics.writeControlErrors.Load(),
+		SubscriberQueueDepth:      h.metrics.subscriberQueueDepth.Load(),
+		SubscriberQueueBytes:      h.metrics.subscriberQueueBytes.Load(),
+		SubscriberQueueWait:       snapshotDurationHistogram(&h.metrics.subscriberQueueWait),
+		SubscriberEventAge:        snapshotDurationHistogram(&h.metrics.subscriberEventAge),
+		SubscriberQueueBlocked:    h.metrics.subscriberQueueBlocked.Load(),
+		SubscriberOldestAgeNanos:  subscriberOldestAge,
 		WriterReadyDepth:          len(h.writerReady),
 		WriterReadyCapacity:       cap(h.writerReady),
 		WriterWorkers:             h.writerWorkers,
@@ -251,6 +293,7 @@ func snapshotDurationHistogram(histogram *durationHistogram) durationHistogramSn
 	return durationHistogramSnapshot{
 		Count:          histogram.count.Load(),
 		SumNanoseconds: histogram.sumNanos.Load(),
+		MaxNanoseconds: histogram.maxNanos.Load(),
 		Buckets:        buckets,
 	}
 }

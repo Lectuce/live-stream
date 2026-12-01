@@ -23,6 +23,7 @@ CONTINUE_ON_FAILURE=0
 SKIP_BUILD=0
 RUN_IDLE=1
 RUN_ACTIVE=1
+SAMPLE_STAGE_METRICS=0
 
 usage() {
   cat <<'EOF'
@@ -53,6 +54,7 @@ Options:
   --base-url URL              Backend HTTP URL (default: http://127.0.0.1:9000)
   --websocket-url URL         Backend WebSocket URL
   --diagnostics-url URL       Diagnostics URL (default: http://127.0.0.1:6060)
+  --sample-stage-metrics      Save Kafka/WS diagnostics every 5 seconds per stage
   --origin ORIGIN             WebSocket Origin header
   --report-directory PATH     Result directory; default uses test-results/loopback-TIMESTAMP
   -h, --help
@@ -102,6 +104,7 @@ while [[ $# -gt 0 ]]; do
     --base-url) need_value "$@"; BASE_URL=${2%/}; shift 2 ;;
     --websocket-url) need_value "$@"; WEBSOCKET_URL=$2; shift 2 ;;
     --diagnostics-url) need_value "$@"; DIAGNOSTICS_URL=${2%/}; shift 2 ;;
+    --sample-stage-metrics) SAMPLE_STAGE_METRICS=1; shift ;;
     --origin) need_value "$@"; ORIGIN=$2; shift 2 ;;
     --report-directory) need_value "$@"; REPORT_DIRECTORY=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -181,6 +184,7 @@ PUBLISHER_PID=0
 BENCHMARK_PID=0
 MONITOR_PID=0
 OUTPUT_PID=0
+METRIC_SAMPLER_PID=0
 SUITE_FAILED=0
 API_STATUS=0
 API_BODY=""
@@ -202,6 +206,10 @@ cleanup() {
   if (( OUTPUT_PID > 0 )); then
     kill "$OUTPUT_PID" 2>/dev/null
     wait "$OUTPUT_PID" 2>/dev/null
+  fi
+  if (( METRIC_SAMPLER_PID > 0 )); then
+    kill "$METRIC_SAMPLER_PID" 2>/dev/null
+    wait "$METRIC_SAMPLER_PID" 2>/dev/null
   fi
   if (( ROOM_STARTED == 1 && ROOM_ID > 0 )); then
     curl --silent --show-error --max-time 10 --request POST \
@@ -370,6 +378,34 @@ raise SystemExit(0 if not reasons else 1)
 PY
 }
 
+sample_stage_metrics() {
+  local stage=$1 output=$2
+  while true; do
+    local captured_at endpoint payload_file
+    captured_at=$(date --iso-8601=ns)
+    for endpoint in kafka/realtime ws/metrics; do
+      payload_file=$(mktemp "$TMP_DIR/metrics.XXXXXX")
+      if curl --silent --show-error --fail --max-time 4 \
+        "$DIAGNOSTICS_URL/debug/$endpoint" >"$payload_file"; then
+        python3 - "$captured_at" "$stage" "$endpoint" "$payload_file" >>"$output" <<'PY'
+import json, sys
+captured_at, stage, endpoint, path = sys.argv[1:]
+with open(path, encoding="utf-8") as source:
+    payload = json.load(source)
+print(json.dumps({"at": captured_at, "stage": stage, "endpoint": endpoint, "payload": payload}, separators=(",", ":")))
+PY
+      else
+        python3 - "$captured_at" "$stage" "$endpoint" >>"$output" <<'PY'
+import json, sys
+print(json.dumps({"at": sys.argv[1], "stage": sys.argv[2], "endpoint": sys.argv[3], "error": "request_failed"}, separators=(",", ":")))
+PY
+      fi
+      rm -f -- "$payload_file"
+    done
+    sleep 5
+  done
+}
+
 run_stage() {
   local connections=$1 active_clients=$2 repeat=$3 mode=idle
   (( active_clients > 0 )) && mode=active
@@ -380,10 +416,14 @@ run_stage() {
   local result_file="$REPORT_DIR/$stage-result.json"
   local metrics_before="$REPORT_DIR/$stage-ws-before.json"
   local metrics_after="$REPORT_DIR/$stage-ws-after.json"
+  local kafka_before="$REPORT_DIR/$stage-kafka-before.json"
+  local kafka_after="$REPORT_DIR/$stage-kafka-after.json"
+  local sampled_metrics="$REPORT_DIR/$stage-metrics.jsonl"
   local output_fifo="$TMP_DIR/$stage.output"
 
   step "Stage $stage"
   curl --silent --show-error --max-time 10 "$DIAGNOSTICS_URL/debug/ws/metrics" >"$metrics_before"
+  curl --silent --show-error --max-time 10 "$DIAGNOSTICS_URL/debug/kafka/realtime" >"$kafka_before"
 
   local -a args=(
     -urls "$WEBSOCKET_URL"
@@ -408,6 +448,10 @@ run_stage() {
   OUTPUT_PID=$!
   "$BENCHMARK_BIN" "${args[@]}" >"$output_fifo" 2>&1 &
   BENCHMARK_PID=$!
+  if (( SAMPLE_STAGE_METRICS == 1 )); then
+    sample_stage_metrics "$stage" "$sampled_metrics" &
+    METRIC_SAMPLER_PID=$!
+  fi
   if command -v pidstat >/dev/null 2>&1; then
     pidstat -p "$BACKEND_PID,$BENCHMARK_PID" -u -r -w 1 >"$resource_file" 2>&1 &
     MONITOR_PID=$!
@@ -418,6 +462,11 @@ run_stage() {
   local benchmark_exit=$?
   set -e
   BENCHMARK_PID=0
+  if (( METRIC_SAMPLER_PID > 0 )); then
+    kill "$METRIC_SAMPLER_PID" 2>/dev/null || true
+    wait "$METRIC_SAMPLER_PID" 2>/dev/null || true
+    METRIC_SAMPLER_PID=0
+  fi
   wait "$OUTPUT_PID"
   OUTPUT_PID=0
   rm -f -- "$output_fifo"
@@ -427,6 +476,7 @@ run_stage() {
     MONITOR_PID=0
   fi
   curl --silent --show-error --max-time 10 "$DIAGNOSTICS_URL/debug/ws/metrics" >"$metrics_after"
+  curl --silent --show-error --max-time 10 "$DIAGNOSTICS_URL/debug/kafka/realtime" >"$kafka_after"
 
   local validation_line validation_exit
   set +e

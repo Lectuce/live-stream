@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"github.com/gin-gonic/gin"
 	"live-stream/internal/dao"
+	"live-stream/internal/diagnostics"
 	"live-stream/internal/kafka"
 	"live-stream/internal/middleware"
 	"live-stream/internal/repo"
@@ -39,6 +40,10 @@ func newDiagnosticsServer(hub *ws.Hub) *http.Server {
 	mux.Handle("/debug/replay/metrics", middleware.ReplayMetricsHandler())
 	mux.Handle("/debug/kafka/realtime", kafka.RealtimeMetricsHandler())
 	mux.Handle("/debug/mysql/metrics", dao.MySQLMetricsHandler())
+	mux.HandleFunc("/debug/danma-trace/metrics", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(diagnostics.DanmaTraceMetrics())
+	})
 	mux.HandleFunc("/debug/ws/handshake", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(repo.HandshakeRoomMetrics())

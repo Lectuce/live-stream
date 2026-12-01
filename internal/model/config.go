@@ -1,28 +1,48 @@
 package model
 
 type Config struct {
-	Mysql      MySQLConfig      `yaml:"mysql" mapstructure:"mysql"`
-	Redis      RedisConfig      `yaml:"redis" mapstructure:"redis"`
-	Kafka      KafkaConfig      `yaml:"kafka" mapstructure:"kafka"`
-	StreamList StreamListConfig `yaml:"stream_list" mapstructure:"stream_list"`
-	Server     ServerConfig     `yaml:"server" mapstructure:"server"`
-	Danmaku    DanmakuConfig    `yaml:"danmaku" mapstructure:"danmaku"`
+	Mysql       MySQLConfig       `yaml:"mysql" mapstructure:"mysql"`
+	Redis       RedisConfig       `yaml:"redis" mapstructure:"redis"`
+	Kafka       KafkaConfig       `yaml:"kafka" mapstructure:"kafka"`
+	StreamList  StreamListConfig  `yaml:"stream_list" mapstructure:"stream_list"`
+	Server      ServerConfig      `yaml:"server" mapstructure:"server"`
+	Danmaku     DanmakuConfig     `yaml:"danmaku" mapstructure:"danmaku"`
+	Diagnostics DiagnosticsConfig `yaml:"diagnostics" mapstructure:"diagnostics"`
+}
+
+type DiagnosticsConfig struct {
+	DanmaTrace DanmaTraceConfig `yaml:"danma_trace" mapstructure:"danma_trace"`
+}
+
+// DanmaTraceConfig controls an opt-in JSONL trace used to correlate one
+// danmaku across the WebSocket, Kafka, Redis and Hub stages. It is disabled in
+// normal capacity runs because high-cardinality identifiers do not belong in
+// the regular metrics endpoint.
+type DanmaTraceConfig struct {
+	Enabled          bool   `yaml:"enabled" mapstructure:"enabled"`
+	Path             string `yaml:"path" mapstructure:"path"`
+	SamplePerMillion int    `yaml:"sample_per_million" mapstructure:"sample_per_million"`
+	BufferSize       int    `yaml:"buffer_size" mapstructure:"buffer_size"`
+	RoomID           uint64 `yaml:"room_id" mapstructure:"room_id"`
 }
 
 type DeliveryConfig struct {
-	Batching       bool `mapstructure:"batching"`
-	Compression    bool `mapstructure:"compression"`
-	FairScheduling bool `mapstructure:"fair_scheduling"`
-	SharedWriters  bool `mapstructure:"shared_writers"`
-	WriterWorkers  int  `mapstructure:"writer_workers"`
-	WriterQuantum  int  `mapstructure:"writer_quantum"`
-	WriteTimeoutMS int  `mapstructure:"write_timeout_ms"`
-	WindowMS       int  `mapstructure:"window_ms"`
-	MaxMessages    int  `mapstructure:"max_messages"`
-	MaxBytes       int  `mapstructure:"max_bytes"`
-	CompressBytes  int  `mapstructure:"compress_bytes"`
-	QueueBytes     int  `mapstructure:"queue_bytes"`
-	QueueAgeMS     int  `mapstructure:"queue_age_ms"`
+	Batching                bool `mapstructure:"batching"`
+	Compression             bool `mapstructure:"compression"`
+	FairScheduling          bool `mapstructure:"fair_scheduling"`
+	SharedWriters           bool `mapstructure:"shared_writers"`
+	WriterWorkers           int  `mapstructure:"writer_workers"`
+	WriterQuantum           int  `mapstructure:"writer_quantum"`
+	WriteTimeoutMS          int  `mapstructure:"write_timeout_ms"`
+	WindowMS                int  `mapstructure:"window_ms"`
+	MaxMessages             int  `mapstructure:"max_messages"`
+	MaxBytes                int  `mapstructure:"max_bytes"`
+	CompressBytes           int  `mapstructure:"compress_bytes"`
+	QueueBytes              int  `mapstructure:"queue_bytes"`
+	QueueAgeMS              int  `mapstructure:"queue_age_ms"`
+	SubscriberDecoupling    bool `mapstructure:"subscriber_decoupling"`
+	SubscriberQueueCapacity int  `mapstructure:"subscriber_queue_capacity"`
+	SubscriberQueueBytes    int  `mapstructure:"subscriber_queue_bytes"`
 }
 
 type DanmakuConfig struct {

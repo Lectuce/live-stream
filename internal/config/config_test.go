@@ -18,6 +18,12 @@ func TestLoadConfigDecodesDanmakuPolicies(t *testing.T) {
 		cfg.Danmaku.Delivery.WriterQuantum != 4 || cfg.Danmaku.Delivery.WriteTimeoutMS != 1000 {
 		t.Fatalf("unexpected websocket writer settings: %+v", cfg.Danmaku.Delivery)
 	}
+	if !cfg.Danmaku.Delivery.SubscriberDecoupling || cfg.Danmaku.Delivery.SubscriberQueueCapacity != 1024 || cfg.Danmaku.Delivery.SubscriberQueueBytes != 16777216 {
+		t.Fatalf("unexpected subscriber queue settings: %+v", cfg.Danmaku.Delivery)
+	}
+	if cfg.Diagnostics.DanmaTrace.Enabled || cfg.Diagnostics.DanmaTrace.SamplePerMillion != 10000 || cfg.Diagnostics.DanmaTrace.BufferSize != 4096 {
+		t.Fatalf("unexpected danma trace settings: %+v", cfg.Diagnostics.DanmaTrace)
+	}
 	if !cfg.Danmaku.HotRoom.AdaptiveSamplingEnabled {
 		t.Fatal("adaptive sampling should be enabled by config")
 	}

@@ -36,6 +36,8 @@ func deliverySettings() model.DeliveryConfig {
 	d.WriterWorkers = positive(d.WriterWorkers, max(64, 64*runtime.NumCPU()), 512)
 	d.WriterQuantum = positive(d.WriterQuantum, 4, 32)
 	d.WriteTimeoutMS = positive(d.WriteTimeoutMS, 1000, 10000)
+	d.SubscriberQueueCapacity = positive(d.SubscriberQueueCapacity, 1024, 16384)
+	d.SubscriberQueueBytes = positive(d.SubscriberQueueBytes, 16<<20, 256<<20)
 	return d
 }
 

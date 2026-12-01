@@ -1,16 +1,20 @@
 package ws
 
 import (
+	"errors"
 	"fmt"
 	"live-stream/internal/config"
 	"live-stream/internal/dao"
+	"live-stream/internal/diagnostics"
 	"live-stream/internal/kafka"
 	"live-stream/internal/model"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -387,7 +391,9 @@ func (c *Client) readPump() {
 
 	for {
 		var msg Message
+		traceDanma := false
 		err := c.conn.ReadJSON(&msg)
+		readAt := time.Now()
 		if err != nil {
 			if !c.isClosing() {
 				if closeErr, ok := err.(*websocket.CloseError); ok {
@@ -461,6 +467,10 @@ func (c *Client) readPump() {
 			if !utf8.ValidString(msg.Content) || utf8.RuneCountInString(msg.Content) < 1 || utf8.RuneCountInString(msg.Content) > 500 {
 				c.hub.enqueueJSON(c, map[string]interface{}{"type": "error", "code": 400, "message_id": msg.MessageID, "msg": "弹幕长度须为1–500字"})
 				continue
+			}
+			traceDanma = diagnostics.ShouldTraceDanma(msg.RoomID, msg.MessageID)
+			if traceDanma {
+				diagnostics.RecordDanmaStage(msg.RoomID, msg.MessageID, "ws_read", readAt)
 			}
 			allowed, limitErr := dao.AllowCommunityWrite(c.hub.ctx, "danmaku", c.UserID, c.ClientIP, fmt.Sprint(c.RoomID))
 			if limitErr != nil {
@@ -557,7 +567,18 @@ func (c *Client) readPump() {
 			}
 		}
 
+		produceStarted := time.Now()
+		if traceDanma {
+			diagnostics.RecordDanmaStage(msg.RoomID, msg.MessageID, "produce_begin", produceStarted)
+		}
 		err = kafka.SendDanmaMsg(c.hub.ctx, msg)
+		if traceDanma {
+			result := "ok"
+			if err != nil {
+				result = "error"
+			}
+			diagnostics.RecordDanmaStageFields(msg.RoomID, msg.MessageID, "produce_end", time.Now(), map[string]any{"result": result})
+		}
 		if err != nil {
 			if likeReserved {
 				if releaseErr := dao.ReleaseRoomLikeReservation(c.hub.ctx, likeIdentity); releaseErr != nil {
@@ -607,14 +628,38 @@ func initialPingDelay(id uint64) time.Duration {
 }
 
 func (c *Client) recordWriteError(err error) bool {
+	return c.recordWriteErrorFor("unknown", err)
+}
+
+func (c *Client) recordWriteErrorFor(operation string, err error) bool {
 	if err == nil {
 		return true
 	}
 	if !c.isClosing() {
 		c.hub.metrics.writeErrorsTotal.Add(1)
-		log.Printf("websocket write failed room_id=%d connection_id=%d: %v", c.RoomID, c.connectionID, err)
+		switch {
+		case isTimeoutError(err):
+			c.hub.metrics.writeTimeoutErrors.Add(1)
+		case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+			c.hub.metrics.writeResetErrors.Add(1)
+		case errors.Is(err, websocket.ErrCloseSent), websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseNoStatusReceived):
+			c.hub.metrics.writePeerClosedErrors.Add(1)
+		default:
+			c.hub.metrics.writeOtherErrors.Add(1)
+		}
+		if operation == "data" || operation == "deadline-data" {
+			c.hub.metrics.writeDataErrors.Add(1)
+		} else {
+			c.hub.metrics.writeControlErrors.Add(1)
+		}
+		log.Printf("websocket write failed operation=%s room_id=%d connection_id=%d: %v", operation, c.RoomID, c.connectionID, err)
 	}
 	return false
+}
+
+func isTimeoutError(err error) bool {
+	var networkError net.Error
+	return errors.As(err, &networkError) && networkError.Timeout()
 }
 
 func (c *Client) writeTimeout() time.Duration {
@@ -635,14 +680,18 @@ func (c *Client) writePrepared(message *websocket.PreparedMessage, data bool) bo
 		c.hub.metrics.writeDeadlineDuration.observe(time.Since(started))
 	}
 	if err != nil {
-		return c.recordWriteError(err)
+		operation := "deadline-control"
+		if data {
+			operation = "deadline-data"
+		}
+		return c.recordWriteErrorFor(operation, err)
 	}
 	writeStarted := time.Now()
 	err = c.conn.WritePreparedMessage(message)
 	if data {
 		c.hub.metrics.socketWriteDuration.observe(time.Since(writeStarted))
 	}
-	return c.recordWriteError(err)
+	return c.recordWriteErrorFor("data", err)
 }
 
 func (c *Client) writeData(frame outboundFrame) bool {
@@ -675,7 +724,7 @@ func (c *Client) writePump() {
 	heartbeat := time.NewTimer(initialPingDelay(c.connectionID))
 	defer heartbeat.Stop()
 	ping := func() bool {
-		if !c.recordWriteError(c.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait))) {
+		if !c.recordWriteErrorFor("ping", c.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait))) {
 			return false
 		}
 		heartbeat.Reset(pingPeriod)

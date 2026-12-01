@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"live-stream/internal/config"
 	"live-stream/internal/dao"
+	"live-stream/internal/diagnostics"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
 	"log"
@@ -24,6 +25,12 @@ const (
 type pendingLikeEvent struct {
 	event   model.Message
 	message kafkago.Message
+}
+
+type fetchResult struct {
+	message   kafkago.Message
+	fetchedAt time.Time
+	err       error
 }
 
 // StartRealtimeConsumer 将 MySQL 排除在弹幕广播链路之外。点赞按房间缓冲，
@@ -63,18 +70,15 @@ func StartRealtimeConsumer(ctx context.Context) error {
 		batchWait,
 	)
 
-	type fetchResult struct {
-		message kafkago.Message
-		err     error
-	}
 	fetched := make(chan fetchResult)
 	go func() {
 		defer close(fetched)
 		for {
 			message, err := reader.FetchMessage(ctx)
+			fetchedAt := time.Now()
 			handoffStarted := time.Now()
 			select {
-			case fetched <- fetchResult{message: message, err: err}:
+			case fetched <- fetchResult{message: message, fetchedAt: fetchedAt, err: err}:
 				realtimeMetrics.fetchHandoff.observe(time.Since(handoffStarted))
 			case <-ctx.Done():
 				return
@@ -152,6 +156,7 @@ func StartRealtimeConsumer(ctx context.Context) error {
 				return err
 			}
 		case result, ok := <-fetched:
+			consumeStarted := time.Now()
 			if !ok {
 				return flushAll(ctx)
 			}
@@ -187,6 +192,13 @@ func StartRealtimeConsumer(ctx context.Context) error {
 				continue
 			}
 			enrichMessageFromKafka(&event, result.message)
+			if event.Type == model.MsgTypeDanma {
+				if diagnostics.ShouldTraceDanma(event.RoomID, event.MessageID) {
+					fields := map[string]any{"partition": result.message.Partition, "offset": result.message.Offset}
+					diagnostics.RecordDanmaStageFields(event.RoomID, event.MessageID, "fetched", result.fetchedAt, fields)
+					diagnostics.RecordDanmaStageFields(event.RoomID, event.MessageID, "consume_begin", consumeStarted, fields)
+				}
+			}
 			if event.Type == model.MsgTypeLike {
 				pendingLikes = append(pendingLikes, pendingLikeEvent{
 					event:   event,
@@ -388,8 +400,12 @@ func publishDanmaRealtimeUntilSuccess(ctx context.Context, message model.Message
 		}
 	}
 	startedAt := time.Now()
+	traceDanma := diagnostics.ShouldTraceDanma(message.RoomID, message.MessageID)
 	for attempt := 1; ; attempt++ {
 		attemptStarted := time.Now()
+		if traceDanma {
+			diagnostics.RecordDanmaStageFields(message.RoomID, message.MessageID, "redis_begin", attemptStarted, map[string]any{"attempt": attempt})
+		}
 		err := dao.CacheAndPublishRecentDanma(
 			ctx,
 			dao.DanmuChannel,
@@ -398,6 +414,13 @@ func publishDanmaRealtimeUntilSuccess(ctx context.Context, message model.Message
 			ttl,
 			hotMetricTTL,
 		)
+		if traceDanma {
+			result := "ok"
+			if err != nil {
+				result = fmt.Sprintf("error:%T", err)
+			}
+			diagnostics.RecordDanmaStageFields(message.RoomID, message.MessageID, "redis_end", time.Now(), map[string]any{"attempt": attempt, "result": result})
+		}
 		realtimeMetrics.redisAttempt.observe(time.Since(attemptStarted))
 		if err != nil {
 			realtimeMetrics.redisFailures.Add(1)

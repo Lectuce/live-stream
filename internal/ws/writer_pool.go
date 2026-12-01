@@ -104,7 +104,7 @@ func (c *Client) hasWriteWork(now time.Time) bool {
 }
 
 func (c *Client) writePing(now time.Time) bool {
-	if !c.recordWriteError(c.conn.WriteControl(websocket.PingMessage, nil, now.Add(time.Second))) {
+	if !c.recordWriteErrorFor("ping", c.conn.WriteControl(websocket.PingMessage, nil, now.Add(time.Second))) {
 		return false
 	}
 	c.nextPingAt.Store(now.Add(pingPeriod).UnixNano())

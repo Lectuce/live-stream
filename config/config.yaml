@@ -40,6 +40,10 @@ danmaku:
     compress_bytes: 1024
     queue_bytes: 262144
     queue_age_ms: 2000
+    # Redis 订阅读取与房间分发之间的短时吸收队列；持续积压仍会反压读取端。
+    subscriber_decoupling: true
+    subscriber_queue_capacity: 1024
+    subscriber_queue_bytes: 16777216
   # 最近弹幕用于 WebSocket 出现缺口或重连后的快速补拉。超过该窗口时回源 MySQL。
   replay:
     max_inflight: 8
@@ -104,3 +108,14 @@ server:
     - "http://benchmark.local"
     - "http://localhost:3000"
     - "http://119.91.119.208:8081"
+
+# 只在短时定位测试中开启。容量压测应关闭，避免 JSONL 写盘影响结果。
+diagnostics:
+  danma_trace:
+    enabled: false
+    path: "test-results/danma-trace.jsonl"
+    # 10000 表示稳定采样 1%；同一个 message_id 在所有阶段保持相同决定。
+    sample_per_million: 10000
+    buffer_size: 4096
+    # 0 表示不过滤房间；定位单轮压测时可填写该轮 room_id。
+    room_id: 0
