@@ -8,6 +8,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 	"live-stream/internal/config"
 )
 
@@ -18,7 +19,10 @@ type storage struct {
 
 func openStorage(ctx context.Context) (*storage, error) {
 	cfg := config.LoadConfig()
-	db, err := gorm.Open(mysql.Open(cfg.Mysql.DSN()), &gorm.Config{SkipDefaultTransaction: true})
+	db, err := gorm.Open(mysql.Open(cfg.Mysql.DSN()), &gorm.Config{
+		SkipDefaultTransaction: true,
+		Logger:                 logger.Default.LogMode(logger.Error),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("open mysql: %w", err)
 	}

@@ -55,9 +55,9 @@ type communityResult struct {
 }
 
 type countRow struct {
-	ID     uint64
-	Stored int64
-	Actual int64
+	ID     uint64 `gorm:"column:id"`
+	Stored int64  `gorm:"column:stored_count"`
+	Actual int64  `gorm:"column:actual_count"`
 }
 
 func runCommunity(args []string) (any, error) {
@@ -274,7 +274,7 @@ func executeCommunityHTTP(
 
 	var chaosCheck []countRow
 	if err := db.WithContext(ctx).Table("comments AS c").
-		Select("c.id AS id,c.like_count AS stored,COUNT(cl.user_id) AS actual").
+		Select("c.id AS id,c.like_count AS stored_count,COUNT(cl.user_id) AS actual_count").
 		Joins("LEFT JOIN comment_likes AS cl ON cl.comment_id=c.id").
 		Where("c.id IN ?", chaosTargets).Group("c.id,c.like_count").Scan(&chaosCheck).Error; err != nil {
 		return summary, nil, createdCommentIDs, err
@@ -360,7 +360,7 @@ func verifyCommunityDBState(ctx context.Context, db *gorm.DB, m *manifest, resul
 	if err := deleteIDBatches(m.CommentIDs, func(ids []uint64) error {
 		var rows []countRow
 		if err := db.WithContext(ctx).Table("comments AS c").
-			Select("c.id AS id,c.like_count AS stored,COUNT(cl.user_id) AS actual").
+			Select("c.id AS id,c.like_count AS stored_count,COUNT(cl.user_id) AS actual_count").
 			Joins("LEFT JOIN comment_likes AS cl ON cl.comment_id=c.id").Where("c.id IN ?", ids).
 			Group("c.id,c.like_count").Scan(&rows).Error; err != nil {
 			return err
@@ -411,7 +411,7 @@ func verifyCommunityDBState(ctx context.Context, db *gorm.DB, m *manifest, resul
 	seenVideos := 0
 	if err := deleteIDBatches(m.VideoIDs, func(ids []uint64) error {
 		var rows []countRow
-		query := `SELECT v.video_id AS id,COALESCE(s.like_count,0) AS stored,COUNT(l.user_id) AS actual
+		query := `SELECT v.video_id AS id,COALESCE(s.like_count,0) AS stored_count,COUNT(l.user_id) AS actual_count
 			FROM videos v
 			LEFT JOIN content_stats s ON s.target_type='video' AND s.target_id=v.video_id
 			LEFT JOIN content_likes l ON l.target_type='video' AND l.target_id=v.video_id
