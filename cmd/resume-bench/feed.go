@@ -188,16 +188,20 @@ func verifyLiveFeed(ctx context.Context, store *storage, client *http.Client, ba
 	defer store.redis.Del(context.Background(), key)
 
 	var mutStop context.CancelFunc
+	var mutDone chan struct{}
 	var toggled []uint64
 	if dynamic && len(candidates) >= 20 {
 		var mutCtx context.Context
 		mutCtx, mutStop = context.WithCancel(ctx)
+		mutDone = make(chan struct{})
 		toggled = candidates[len(candidates)/4 : min(len(candidates), len(candidates)/4+25)]
 		defer func() {
 			mutStop()
+			<-mutDone
 			_ = store.db.WithContext(context.Background()).Model(&model.Room{}).Where("room_id IN ?", toggled).Update("status", 1).Error
 		}()
 		go func() {
+			defer close(mutDone)
 			rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 			ticker := time.NewTicker(40 * time.Millisecond)
 			defer ticker.Stop()
@@ -209,8 +213,10 @@ func verifyLiveFeed(ctx context.Context, store *storage, client *http.Client, ba
 				case <-ticker.C:
 					rid := toggled[step%len(toggled)]
 					status := step % 2
-					_ = store.db.WithContext(mutCtx).Model(&model.Room{}).Where("room_id = ?", rid).Update("status", status).Error
-					_ = store.redis.ZAdd(mutCtx, "rooms:hot", redis.Z{Score: float64(rng.Intn(1_000_000)), Member: fmt.Sprint(rid)}).Err()
+					tickCtx, tickCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					_ = store.db.WithContext(tickCtx).Model(&model.Room{}).Where("room_id = ?", rid).Update("status", status).Error
+					_ = store.redis.ZAdd(tickCtx, "rooms:hot", redis.Z{Score: float64(rng.Intn(1_000_000)), Member: fmt.Sprint(rid)}).Err()
+					tickCancel()
 					step++
 				}
 			}
@@ -283,16 +289,20 @@ func verifyVideoFeed(ctx context.Context, store *storage, client *http.Client, b
 	defer store.redis.Del(context.Background(), key)
 
 	var mutStop context.CancelFunc
+	var mutDone chan struct{}
 	var toggled []uint64
 	if dynamic && len(candidates) >= 20 {
 		var mutCtx context.Context
 		mutCtx, mutStop = context.WithCancel(ctx)
+		mutDone = make(chan struct{})
 		toggled = candidates[len(candidates)/4 : min(len(candidates), len(candidates)/4+25)]
 		defer func() {
 			mutStop()
+			<-mutDone
 			_ = store.db.WithContext(context.Background()).Model(&model.Video{}).Where("video_id IN ?", toggled).Update("publish_status", "published").Error
 		}()
 		go func() {
+			defer close(mutDone)
 			ticker := time.NewTicker(40 * time.Millisecond)
 			defer ticker.Stop()
 			step := 0
@@ -306,7 +316,9 @@ func verifyVideoFeed(ctx context.Context, store *storage, client *http.Client, b
 					if step%2 == 1 {
 						pub = "published"
 					}
-					_ = store.db.WithContext(mutCtx).Model(&model.Video{}).Where("video_id = ?", vid).Update("publish_status", pub).Error
+					tickCtx, tickCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					_ = store.db.WithContext(tickCtx).Model(&model.Video{}).Where("video_id = ?", vid).Update("publish_status", pub).Error
+					tickCancel()
 					step++
 				}
 			}
@@ -496,6 +508,7 @@ func walkFeed(client *http.Client, endpoint, sid, firstCursor string, limit, max
 	if maxPages < 1 {
 		maxPages = 100
 	}
+	traversal := feedWalkSeq.Add(1)
 	returned := make([]uint64, 0)
 	latencies := make([]time.Duration, 0)
 	cursor := firstCursor
@@ -509,6 +522,7 @@ func walkFeed(client *http.Client, endpoint, sid, firstCursor string, limit, max
 			requestURL += "&cursor=" + url.QueryEscape(cursor)
 		}
 		req, _ := http.NewRequest(http.MethodGet, requestURL, nil)
+		req.Header.Set("X-Forwarded-For", syntheticClientIP(10000+int(traversal)*10+(page-1)/100))
 		if sid != "" {
 			req.Header.Set("Cookie", "sid="+sid)
 		}
@@ -689,4 +703,4 @@ func fnv64a(s string) uint64 {
 	return h
 }
 
-var _ = atomic.Int64{}
+var feedWalkSeq atomic.Int64
