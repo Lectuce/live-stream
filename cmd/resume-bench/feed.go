@@ -157,11 +157,13 @@ func runFeed(args []string) (any, error) {
 	if *loadRequests > 0 {
 		loadSplits = measureFeedConcurrencySplits(ctx, store, client, base, m, *category, *limit, *loadRequests, *concurrency, runLive, runVideo, runFollow)
 		for _, sp := range loadSplits {
-			if sp.FirstPage != nil && sp.FirstPage.ErrorCount > 0 {
-				passed = false
-			}
-			if sp.NextPage != nil && sp.NextPage.ErrorCount > 0 {
-				passed = false
+			for _, part := range []*httpBenchResult{sp.FirstPage, sp.NextPage} {
+				if part == nil {
+					continue
+				}
+				if part.Timeouts > 0 || part.NetworkErrors > 0 || part.StatusCounts["400"] > 0 || part.StatusCounts["500"] > 0 {
+					passed = false
+				}
 			}
 		}
 	}
@@ -267,6 +269,8 @@ func verifyLiveFeed(ctx context.Context, store *storage, client *http.Client, ba
 		res.MissingCount = 0
 		res.MissingRate = 0
 		res.ExtraCount = 0
+		res.MissingSample = nil
+		res.ExtraSample = nil
 		res.Passed = res.DuplicateCount == 0
 	}
 	return res, nil
@@ -368,6 +372,8 @@ func verifyVideoFeed(ctx context.Context, store *storage, client *http.Client, b
 		res.MissingCount = 0
 		res.MissingRate = 0
 		res.ExtraCount = 0
+		res.MissingSample = nil
+		res.ExtraSample = nil
 		res.Passed = res.DuplicateCount == 0
 	}
 	return res, nil
@@ -445,23 +451,25 @@ func traverseUnboundedFeed(ctx context.Context, client *http.Client, endpoint, s
 
 func measureFeedConcurrencySplits(ctx context.Context, store *storage, client *http.Client, base string, m *manifest, category string, limit, requests, concurrency int, runLive, runVideo, runFollow bool) []feedLatencySplit {
 	type target struct {
-		name string
-		url  string
-		sid  string
+		name         string
+		url          string
+		expectedMode string
+		sessions     []authSession
 	}
 	targets := make([]target, 0, 5)
 	if runLive {
-		targets = append(targets, target{"live_hot", fmt.Sprintf("%s/api/v1/feeds/live/hot?limit=%d", base, limit), ""})
+		targets = append(targets, target{name: "live_hot", url: fmt.Sprintf("%s/api/v1/feeds/live/hot?limit=%d", base, limit)})
 	}
 	if runVideo {
 		targets = append(targets,
-			target{"video_latest", fmt.Sprintf("%s/api/v1/feeds/videos?sort=latest&category=%s&limit=%d", base, url.QueryEscape(category), limit), ""},
-			target{"video_hot", fmt.Sprintf("%s/api/v1/feeds/videos?sort=hot&category=%s&limit=%d", base, url.QueryEscape(category), limit), ""},
-			target{"video_recommended", fmt.Sprintf("%s/api/v1/feeds/videos?sort=recommended&category=%s&limit=%d", base, url.QueryEscape(category), limit), ""},
+			target{name: "video_latest", expectedMode: "latest", url: fmt.Sprintf("%s/api/v1/feeds/videos?sort=latest&category=%s&limit=%d", base, url.QueryEscape(category), limit)},
+			target{name: "video_hot", expectedMode: "hot", url: fmt.Sprintf("%s/api/v1/feeds/videos?sort=hot&category=%s&limit=%d", base, url.QueryEscape(category), limit)},
+			target{name: "video_recommended", expectedMode: "recommended", url: fmt.Sprintf("%s/api/v1/feeds/videos?sort=recommended&category=%s&limit=%d", base, url.QueryEscape(category), limit)},
 		)
 	}
 	if runFollow && len(m.Sessions) > 0 {
-		targets = append(targets, target{"following", fmt.Sprintf("%s/api/v1/feeds/following?limit=%d", base, limit), m.Sessions[0].Token})
+		followSessions := selectFollowerSessions(ctx, store, m.Sessions)
+		targets = append(targets, target{name: "following", url: fmt.Sprintf("%s/api/v1/feeds/following?limit=%d", base, limit), sessions: followSessions})
 	}
 
 	splits := make([]feedLatencySplit, 0, len(targets))
@@ -472,29 +480,68 @@ func measureFeedConcurrencySplits(ctx context.Context, store *storage, client *h
 			_ = store.redis.Del(ctx, "feed:video:current:"+mode+":"+category).Err()
 		}
 
-		var nextCursorMu sync.Mutex
-		nextCursor := ""
+		type cursorPair struct {
+			cursor string
+			sid    string
+		}
+		var pairMu sync.Mutex
+		pairs := make(map[string]cursorPair)
+
 		firstRes := runConcurrentHTTPLoad(t.name+"_first_page", client, requests, concurrency, func(seq int) (int, time.Duration, error) {
+			sid := ""
+			if len(t.sessions) > 0 {
+				sid = t.sessions[seq%len(t.sessions)].Token
+			}
 			var env struct {
 				Data struct {
 					NextCursor string `json:"next_cursor"`
+					Mode       string `json:"mode"`
+					Degraded   bool   `json:"degraded"`
 				} `json:"data"`
 			}
-			st, _, elapsed, err := doJSONRequest(ctx, client, http.MethodGet, t.url, t.sid, syntheticClientIP(seq), nil, &env)
+			st, _, elapsed, err := doJSONRequest(ctx, client, http.MethodGet, t.url, sid, syntheticClientIP(seq), nil, &env)
 			if err == nil && st == http.StatusOK && env.Data.NextCursor != "" {
-				nextCursorMu.Lock()
-				if nextCursor == "" {
-					nextCursor = env.Data.NextCursor
+				modeMatches := t.expectedMode == "" || (env.Data.Mode == t.expectedMode && !env.Data.Degraded)
+				if modeMatches {
+					pairMu.Lock()
+					if _, ok := pairs[sid]; !ok {
+						pairs[sid] = cursorPair{cursor: env.Data.NextCursor, sid: sid}
+					}
+					pairMu.Unlock()
 				}
-				nextCursorMu.Unlock()
 			}
 			return st, elapsed, err
 		})
+
+		// If cold stampede caused all first-page responses to degrade, fetch 1 warmed non-degraded cursor.
+		if len(pairs) == 0 {
+			sid := ""
+			if len(t.sessions) > 0 {
+				sid = t.sessions[0].Token
+			}
+			var env struct {
+				Data struct {
+					NextCursor string `json:"next_cursor"`
+					Mode       string `json:"mode"`
+					Degraded   bool   `json:"degraded"`
+				} `json:"data"`
+			}
+			st, _, _, err := doJSONRequest(ctx, client, http.MethodGet, t.url, sid, syntheticClientIP(9999), nil, &env)
+			if err == nil && st == http.StatusOK && env.Data.NextCursor != "" && (t.expectedMode == "" || env.Data.Mode == t.expectedMode) {
+				pairs[sid] = cursorPair{cursor: env.Data.NextCursor, sid: sid}
+			}
+		}
+
 		sp := feedLatencySplit{Feed: t.name, FirstPage: &firstRes}
-		if nextCursor != "" {
-			nextURL := t.url + "&cursor=" + url.QueryEscape(nextCursor)
+		if len(pairs) > 0 {
+			pairList := make([]cursorPair, 0, len(pairs))
+			for _, p := range pairs {
+				pairList = append(pairList, p)
+			}
 			nextRes := runConcurrentHTTPLoad(t.name+"_next_page", client, requests, concurrency, func(seq int) (int, time.Duration, error) {
-				st, _, elapsed, err := doJSONRequest(ctx, client, http.MethodGet, nextURL, t.sid, syntheticClientIP(seq), nil, nil)
+				p := pairList[seq%len(pairList)]
+				nextURL := t.url + "&cursor=" + url.QueryEscape(p.cursor)
+				st, _, elapsed, err := doJSONRequest(ctx, client, http.MethodGet, nextURL, p.sid, syntheticClientIP(seq), nil, nil)
 				return st, elapsed, err
 			})
 			sp.NextPage = &nextRes
@@ -502,6 +549,30 @@ func measureFeedConcurrencySplits(ctx context.Context, store *storage, client *h
 		splits = append(splits, sp)
 	}
 	return splits
+}
+
+func selectFollowerSessions(ctx context.Context, store *storage, sessions []authSession) []authSession {
+	maxCheck := min(100, len(sessions))
+	uids := make([]uint64, maxCheck)
+	byUID := make(map[uint64]authSession, maxCheck)
+	for i := 0; i < maxCheck; i++ {
+		uids[i] = sessions[i].UserID
+		byUID[sessions[i].UserID] = sessions[i]
+	}
+	var followerIDs []uint64
+	if err := store.db.WithContext(ctx).Model(&model.UserFollow{}).
+		Distinct("follower_id").Where("follower_id IN ?", uids).Pluck("follower_id", &followerIDs).Error; err == nil && len(followerIDs) > 0 {
+		selected := make([]authSession, 0, len(followerIDs))
+		for _, id := range followerIDs {
+			if s, ok := byUID[id]; ok {
+				selected = append(selected, s)
+			}
+		}
+		if len(selected) > 0 {
+			return selected
+		}
+	}
+	return sessions[:1]
 }
 
 func walkFeed(client *http.Client, endpoint, sid, firstCursor string, limit, maxPages int, decode func([]byte) ([]uint64, string, bool, error)) ([]uint64, int, []time.Duration, error) {

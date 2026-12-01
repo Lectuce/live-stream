@@ -317,15 +317,33 @@ func runSeed(args []string) (any, error) {
 	}
 
 	followRows := make([]model.UserFollow, 0, *followsN)
-	seenFollow := make(map[uint64]bool, *followsN)
-	primaryViewer := regularUsers[0].UserID
-	for i := 0; i < len(regularUsers) && len(followRows) < *followsN; i++ {
-		target := regularUsers[i].UserID
-		if target == primaryViewer || seenFollow[target] {
-			continue
+	if *followsN > 0 && len(regularUsers) > 1 {
+		primaryCap := min(*followsN, min(len(regularUsers)-1, 2000))
+		for i := 1; i <= primaryCap && len(followRows) < *followsN; i++ {
+			followRows = append(followRows, model.UserFollow{FollowerID: regularUsers[0].UserID, FolloweeID: regularUsers[i].UserID, CreatedAt: now})
 		}
-		seenFollow[target] = true
-		followRows = append(followRows, model.UserFollow{FollowerID: primaryViewer, FolloweeID: target, CreatedAt: now})
+		followerSlots := min(*sessionsN, len(regularUsers))
+		for round := 0; len(followRows) < *followsN && followerSlots > 1; round++ {
+			addedInRound := false
+			for fIdx := 1; fIdx < followerSlots && len(followRows) < *followsN; fIdx++ {
+				targetIdx := (fIdx + 1 + round) % len(regularUsers)
+				if targetIdx == fIdx {
+					targetIdx = (targetIdx + 1) % len(regularUsers)
+				}
+				if round >= len(regularUsers)-1 {
+					continue
+				}
+				followRows = append(followRows, model.UserFollow{
+					FollowerID: regularUsers[fIdx].UserID,
+					FolloweeID: regularUsers[targetIdx].UserID,
+					CreatedAt:  now,
+				})
+				addedInRound = true
+			}
+			if !addedInRound {
+				break
+			}
+		}
 	}
 	if err := insertBatchedTX(ctx, store.db, followRows, 1000, nil); err != nil {
 		_ = flushManifest()
