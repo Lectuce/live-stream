@@ -17,7 +17,7 @@ func TestDeliverySettingsRetiresSharedWriters(t *testing.T) {
 	if d.SharedWriters {
 		t.Fatal("shared_writers must stay retired")
 	}
-	if d.StreamIdleWindowMS != 0 || d.StreamMinWindowMS != 15 || d.StreamMaxWindowMS != 100 || d.ReactorWorkers < 4 {
+	if d.StreamIdleWindowMS != 0 || d.StreamMinWindowMS != 20 || d.StreamMaxWindowMS != 150 || d.ReactorWorkers < 4 {
 		t.Fatalf("unexpected adaptive stream / reactor settings: %+v", d)
 	}
 }
@@ -25,31 +25,32 @@ func TestDeliverySettingsRetiresSharedWriters(t *testing.T) {
 func TestRoomStreamAdaptiveWindowRange(t *testing.T) {
 	h := newHub(1)
 	s := newRoomStream(h, 1)
-	s.setClients(8000)
+	s.setClients(100)
 
 	s.mu.Lock()
 	if w := s.aggregationWindowLocked(); w != 0 {
 		s.mu.Unlock()
-		t.Fatalf("initial window=%s, want 0", w)
+		t.Fatalf("small-room initial window=%s, want 0", w)
 	}
-	// Low inbound traffic (10 msg/s <= 20 msg/s), even with 8000 clients, stays at idle window (0ms).
+	// Small room (100 clients * 10 msg/s = 1000/s <= 10k/s): stays at idle window (0ms).
 	s.ewmaInterval = 100 * time.Millisecond
 	if w := s.aggregationWindowLocked(); w != 0 {
 		s.mu.Unlock()
-		t.Fatalf("low-rate window=%s, want 0", w)
+		t.Fatalf("small-room window=%s, want 0", w)
 	}
-	// Moderate inbound rate (60 msg/s): expands between 15ms and 100ms.
-	s.ewmaInterval = time.Second / 60
+	// Moderate fanout on 8000 clients (8000 * 4/s = 32k/s): expands between 20ms and 150ms.
+	s.clients.Store(8000)
+	s.ewmaInterval = 250 * time.Millisecond
 	mid := s.aggregationWindowLocked()
-	if mid <= 15*time.Millisecond || mid >= 100*time.Millisecond {
+	if mid <= 20*time.Millisecond || mid >= 150*time.Millisecond {
 		s.mu.Unlock()
-		t.Fatalf("mid-rate window=%s, want strictly between 15ms and 100ms", mid)
+		t.Fatalf("mid fanout window=%s, want strictly between 20ms and 150ms", mid)
 	}
-	// Heavy inbound rate (>= 100 msg/s): reaches max 100ms.
-	s.ewmaInterval = 8 * time.Millisecond
-	if w := s.aggregationWindowLocked(); w != 100*time.Millisecond {
+	// Heavy fanout (8000 * 10/s = 80k/s >= 60k/s): reaches max 150ms.
+	s.ewmaInterval = 100 * time.Millisecond
+	if w := s.aggregationWindowLocked(); w != 150*time.Millisecond {
 		s.mu.Unlock()
-		t.Fatalf("heavy-rate window=%s, want 100ms", w)
+		t.Fatalf("heavy fanout window=%s, want 150ms", w)
 	}
 	s.mu.Unlock()
 }

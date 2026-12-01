@@ -115,24 +115,44 @@ func (s *roomStream) aggregationWindowLocked() time.Duration {
 	minWindow := time.Duration(s.hub.delivery.StreamMinWindowMS) * time.Millisecond
 	maxWindow := time.Duration(s.hub.delivery.StreamMaxWindowMS) * time.Millisecond
 	if minWindow <= 0 {
-		minWindow = 15 * time.Millisecond
+		minWindow = 20 * time.Millisecond
 	}
 	if maxWindow <= minWindow {
 		return max(minWindow, idleWindow)
 	}
+	clients := s.clients.Load()
 	if s.ewmaInterval <= 0 {
+		if clients >= 2000 {
+			return minWindow
+		}
 		return idleWindow
 	}
 	inboundQPS := 1.0 / s.ewmaInterval.Seconds()
-	const lowInboundQPS = 20.0
-	const highInboundQPS = 100.0
-	if inboundQPS <= lowInboundQPS {
-		return idleWindow
+	var loadRatio float64
+	if clients > 0 {
+		// Scale batching by actual per-second frame fanout (clients * inboundQPS)
+		// so small rooms stay instant while 8k-viewer rooms batch syscalls safely.
+		fanoutRate := float64(clients) * inboundQPS
+		const lowFanoutRate = 10000.0
+		const highFanoutRate = 60000.0
+		if fanoutRate <= lowFanoutRate {
+			return idleWindow
+		}
+		if fanoutRate >= highFanoutRate {
+			return maxWindow
+		}
+		loadRatio = (fanoutRate - lowFanoutRate) / (highFanoutRate - lowFanoutRate)
+	} else {
+		const lowInboundQPS = 20.0
+		const highInboundQPS = 100.0
+		if inboundQPS <= lowInboundQPS {
+			return idleWindow
+		}
+		if inboundQPS >= highInboundQPS {
+			return maxWindow
+		}
+		loadRatio = (inboundQPS - lowInboundQPS) / (highInboundQPS - lowInboundQPS)
 	}
-	if inboundQPS >= highInboundQPS {
-		return maxWindow
-	}
-	loadRatio := (inboundQPS - lowInboundQPS) / (highInboundQPS - lowInboundQPS)
 	return minWindow + time.Duration(loadRatio*float64(maxWindow-minWindow))
 }
 
@@ -190,6 +210,15 @@ func (s *roomStream) flushGeneration(generation uint64) {
 	defer s.mu.Unlock()
 	if generation != s.timerGen {
 		return
+	}
+	if s.hub.reactorBusy() && len(s.pending) > 0 && len(s.pending) < s.hub.delivery.MaxMessages && s.pendingBytes < s.hub.delivery.MaxBytes {
+		maxHold := time.Duration(s.hub.delivery.StreamMaxWindowMS)*time.Millisecond + 40*time.Millisecond
+		if time.Since(s.pendingAt) < maxHold {
+			s.timerGen++
+			nextGen := s.timerGen
+			s.timer = time.AfterFunc(15*time.Millisecond, func() { s.flushGeneration(nextGen) })
+			return
+		}
 	}
 	s.flushLocked()
 }

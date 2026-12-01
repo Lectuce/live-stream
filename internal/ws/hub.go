@@ -83,6 +83,10 @@ func (h *Hub) usesReactor() bool {
 	return h != nil && h.reactor != nil
 }
 
+func (h *Hub) reactorBusy() bool {
+	return h != nil && h.reactor != nil && h.reactor.busyShards.Load() > 0
+}
+
 func (h *Hub) enableReactor() {
 	if h == nil || h.reactor != nil || !h.delivery.ReactorEnabled || !h.delivery.RoomStreamEnabled || h.delivery.Compression {
 		return

@@ -20,7 +20,7 @@ func TestLoadConfigDecodesDanmakuPolicies(t *testing.T) {
 	}
 	if !cfg.Danmaku.Delivery.RoomStreamEnabled || cfg.Danmaku.Delivery.RoomStreamBatches != 1024 ||
 		cfg.Danmaku.Delivery.RoomStreamBytes != 16777216 || cfg.Danmaku.Delivery.StreamIdleWindowMS != 0 ||
-		cfg.Danmaku.Delivery.StreamMinWindowMS != 15 || cfg.Danmaku.Delivery.StreamMaxWindowMS != 100 ||
+		cfg.Danmaku.Delivery.StreamMinWindowMS != 20 || cfg.Danmaku.Delivery.StreamMaxWindowMS != 150 ||
 		!cfg.Danmaku.Delivery.ReactorEnabled || cfg.Danmaku.Delivery.ReactorWorkers != 0 {
 		t.Fatalf("unexpected room stream / reactor settings: %+v", cfg.Danmaku.Delivery)
 	}

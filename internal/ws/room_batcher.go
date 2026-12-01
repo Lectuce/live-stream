@@ -46,8 +46,8 @@ func deliverySettings() model.DeliveryConfig {
 	} else if d.StreamIdleWindowMS > 50 {
 		d.StreamIdleWindowMS = 50
 	}
-	d.StreamMinWindowMS = positive(d.StreamMinWindowMS, 15, 200)
-	d.StreamMaxWindowMS = positive(d.StreamMaxWindowMS, 100, 1000)
+	d.StreamMinWindowMS = positive(d.StreamMinWindowMS, 20, 200)
+	d.StreamMaxWindowMS = positive(d.StreamMaxWindowMS, 150, 1000)
 	if d.StreamMaxWindowMS < d.StreamMinWindowMS {
 		d.StreamMaxWindowMS = d.StreamMinWindowMS
 	}

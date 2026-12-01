@@ -315,6 +315,8 @@ func (c *Client) queueFrame(frame outboundFrame, now time.Time) {
 	c.hub.scheduleWrite(c)
 }
 
+const reactorControlQueueSize = 64
+
 func (c *Client) trySendReactorControl(raw []byte) enqueueResult {
 	if c.closing.Load() {
 		return enqueueClosed
@@ -324,7 +326,7 @@ func (c *Client) trySendReactorControl(raw []byte) enqueueResult {
 		c.reactorCtrlMu.Unlock()
 		return enqueueClosed
 	}
-	if len(c.reactorCtrl) >= controlQueueSize {
+	if len(c.reactorCtrl) >= reactorControlQueueSize {
 		c.reactorCtrlMu.Unlock()
 		return enqueueFull
 	}
