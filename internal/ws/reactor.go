@@ -276,7 +276,9 @@ func (s *shardReactor) run() {
 
 		for roomID, stream := range readyRooms {
 			s.roomStreams[roomID] = stream
-			s.flushRoom(roomID, stream)
+			if s.flushRoom(roomID, stream) {
+				s.enqueueReadyRoom(stream)
+			}
 		}
 
 		now := time.Now()
@@ -450,96 +452,95 @@ func (s *shardReactor) drainControlAndState() {
 	}
 }
 
-func (s *shardReactor) flushRoom(roomID uint64, stream *roomStream) {
+func (s *shardReactor) flushRoom(roomID uint64, stream *roomStream) bool {
 	if stream == nil || len(s.rooms[roomID]) == 0 {
-		return
+		return false
 	}
 	if s.hub.reactor != nil {
 		s.hub.reactor.busyShards.Add(1)
 		defer s.hub.reactor.busyShards.Add(-1)
 	}
 
-	for {
-		s.drainControlAndState()
-		clients := s.rooms[roomID]
-		if len(clients) == 0 || s.hub.ctx.Err() != nil {
-			return
-		}
-		view := stream.view.Load()
-		if view == nil {
-			return
-		}
+	s.drainControlAndState()
+	clients := s.rooms[roomID]
+	if len(clients) == 0 || s.hub.ctx.Err() != nil {
+		return false
+	}
+	view := stream.view.Load()
+	if view == nil {
+		return false
+	}
 
-		minPos := uint64(0)
-		for i := len(clients) - 1; i >= 0; i-- {
-			c := clients[i]
-			if c.closing.Load() {
+	minPos := uint64(0)
+	for i := len(clients) - 1; i >= 0; i-- {
+		c := clients[i]
+		if c.closing.Load() {
+			continue
+		}
+		if c.streamNext < view.firstPos {
+			after := max(c.lastWrittenSeq.Load(), c.streamFloorSeq)
+			if view.evictedLast > after {
+				c.rememberGap(after, view.evictedLast)
+			}
+			c.streamNext = view.firstPos
+			if !s.flushGapIfDue(c) {
 				continue
-			}
-			if c.streamNext < view.firstPos {
-				after := max(c.lastWrittenSeq.Load(), c.streamFloorSeq)
-				if view.evictedLast > after {
-					c.rememberGap(after, view.evictedLast)
-				}
-				c.streamNext = view.firstPos
-				if !s.flushGapIfDue(c) {
-					continue
-				}
-			}
-			if len(c.pendingTail) > 0 {
-				continue
-			}
-			if c.streamNext < view.nextPos && (minPos == 0 || c.streamNext < minPos) {
-				minPos = c.streamNext
 			}
 		}
-		if minPos == 0 {
-			return
+		if len(c.pendingTail) > 0 {
+			continue
 		}
-
-		read := readFromView(view, minPos)
-		if read.batch == nil {
-			return
-		}
-		batch := read.batch
-		wait := time.Since(batch.createdAt)
-		var v1Frames []wireFrame
-		var v1Err error
-
-		for i := len(clients) - 1; i >= 0; i-- {
-			c := clients[i]
-			if c.closing.Load() || len(c.pendingTail) > 0 || c.streamNext != minPos {
-				continue
-			}
-			if !s.flushGapIfDue(c) || !s.flushClientControl(c) {
-				continue
-			}
-			s.hub.metrics.clientQueueWaitDuration.observe(wait)
-			if wait > time.Duration(s.hub.delivery.QueueAgeMS)*time.Millisecond {
-				s.hub.metrics.lateMessages.Add(uint64(batch.count))
-			}
-
-			frames := []wireFrame{batch.group.frame}
-			if !c.batchCapable && batch.group.singles != nil {
-				if v1Frames == nil && v1Err == nil {
-					v1Frames, v1Err = batch.group.singles()
-				}
-				if v1Err != nil {
-					s.dropClient(c)
-					continue
-				}
-				frames = v1Frames
-			}
-			if !s.writeWireFrames(c, frames) {
-				continue
-			}
-			c.streamNext = read.next
-			if batch.last > 0 {
-				c.lastWrittenSeq.Store(batch.last)
-			}
-			s.hub.metrics.deliveryEnqueuedTotal.Add(uint64(batch.count))
+		if c.streamNext < view.nextPos && (minPos == 0 || c.streamNext < minPos) {
+			minPos = c.streamNext
 		}
 	}
+	if minPos == 0 {
+		return false
+	}
+
+	read := readFromView(view, minPos)
+	if read.batch == nil {
+		return false
+	}
+	batch := read.batch
+	wait := time.Since(batch.createdAt)
+	var v1Frames []wireFrame
+	var v1Err error
+
+	for i := len(clients) - 1; i >= 0; i-- {
+		c := clients[i]
+		if c.closing.Load() || len(c.pendingTail) > 0 || c.streamNext != minPos {
+			continue
+		}
+		if !s.flushGapIfDue(c) || !s.flushClientControl(c) {
+			continue
+		}
+		s.hub.metrics.clientQueueWaitDuration.observe(wait)
+		if wait > time.Duration(s.hub.delivery.QueueAgeMS)*time.Millisecond {
+			s.hub.metrics.lateMessages.Add(uint64(batch.count))
+		}
+
+		frames := []wireFrame{batch.group.frame}
+		if !c.batchCapable && batch.group.singles != nil {
+			if v1Frames == nil && v1Err == nil {
+				v1Frames, v1Err = batch.group.singles()
+			}
+			if v1Err != nil {
+				s.dropClient(c)
+				continue
+			}
+			frames = v1Frames
+		}
+		if !s.writeWireFrames(c, frames) {
+			continue
+		}
+		c.streamNext = read.next
+		if batch.last > 0 {
+			c.lastWrittenSeq.Store(batch.last)
+		}
+		s.hub.metrics.deliveryEnqueuedTotal.Add(uint64(batch.count))
+	}
+	return read.next < stream.view.Load().nextPos
 }
 
 func (s *shardReactor) flushClientStream(c *Client, stream *roomStream, view *streamView) {
