@@ -7,6 +7,7 @@ import (
 	"live-stream/internal/repo"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -32,9 +33,12 @@ func checkOrigin(r *http.Request) bool {
 	return false
 }
 
+var wsWriteBufferPool = &sync.Pool{}
+
 var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
+	ReadBufferSize:  512,
+	WriteBufferSize: 256,
+	WriteBufferPool: wsWriteBufferPool,
 	Subprotocols:    []string{batchProtocol, "vite-live-stream-v1"},
 
 	CheckOrigin: checkOrigin,
@@ -111,7 +115,7 @@ func ServeWs(hub *Hub, c *gin.Context) {
 		client.closeConnection()
 		return
 	}
-	if !hub.sharedWriters {
+	if !client.reactorManaged && !hub.sharedWriters {
 		go client.writePump()
 	}
 

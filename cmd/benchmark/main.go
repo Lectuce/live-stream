@@ -55,13 +55,15 @@ type metrics struct {
 	latency                              latencyHistogram
 	realtimeLatency                      latencyHistogram
 	recoveryLatency                      latencyHistogram
+	sentSeq                              atomic.Uint64
 	sentIDs                              sync.Map
 	terminalIDs                          sync.Map
 }
 
 func (m *metrics) registerSent(messageID string) {
 	if messageID != "" {
-		m.sentIDs.Store(messageID, struct{}{})
+		ordinal := m.sentSeq.Add(1)
+		m.sentIDs.Store(messageID, ordinal)
 	}
 }
 
@@ -71,11 +73,20 @@ func (m *metrics) unregisterSent(messageID string) {
 	}
 }
 
-func (m *metrics) wasSent(messageID string) bool {
+func (m *metrics) sentOrdinal(messageID string) (uint64, bool) {
 	if messageID == "" {
-		return false
+		return 0, false
 	}
-	_, ok := m.sentIDs.Load(messageID)
+	v, ok := m.sentIDs.Load(messageID)
+	if !ok {
+		return 0, false
+	}
+	ordinal, _ := v.(uint64)
+	return ordinal, ordinal > 0
+}
+
+func (m *metrics) wasSent(messageID string) bool {
+	_, ok := m.sentOrdinal(messageID)
 	return ok
 }
 
@@ -168,27 +179,68 @@ type replayResponse struct {
 	} `json:"data"`
 }
 
+const trackerWindowWords = 64
+const maxTrackedDeliveryIDs = trackerWindowWords * 64
+
 type deliveryTracker struct {
-	mu      sync.Mutex
-	seen    map[string]struct{}
-	order   []string
-	head    int
-	lastSeq uint64
+	mu          sync.Mutex
+	bits        [trackerWindowWords]uint64
+	topWord     uint64
+	initialized bool
+	lastSeq     uint64
+	// Fallback string-keyed storage only used by standalone unit tests without sent ordinals.
+	seen  map[string]struct{}
+	order []string
+	head  int
 }
 
-const maxTrackedDeliveryIDs = 4096
-
 func newDeliveryTracker() *deliveryTracker {
-	return &deliveryTracker{
-		seen:  make(map[string]struct{}, 128),
-		order: make([]string, 0, 128),
+	return &deliveryTracker{}
+}
+
+func (t *deliveryTracker) observeOrdinal(ordinal uint64, roomSeq uint64) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if ordinal == 0 {
+		return false
 	}
+	word := ordinal / 64
+	bit := ordinal % 64
+	if !t.initialized {
+		t.initialized = true
+		t.topWord = word
+	} else if word > t.topWord {
+		advance := word - t.topWord
+		if advance >= trackerWindowWords {
+			t.bits = [trackerWindowWords]uint64{}
+		} else {
+			for step := uint64(1); step <= advance; step++ {
+				t.bits[(t.topWord+step)%trackerWindowWords] = 0
+			}
+		}
+		t.topWord = word
+	} else if t.topWord-word >= trackerWindowWords {
+		return false
+	}
+	slot := word % trackerWindowWords
+	mask := uint64(1) << bit
+	if t.bits[slot]&mask != 0 {
+		return false
+	}
+	t.bits[slot] |= mask
+	if roomSeq > t.lastSeq {
+		t.lastSeq = roomSeq
+	}
+	return true
 }
 
 func (t *deliveryTracker) observe(message incomingMessage) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if message.MessageID != "" {
+		if t.seen == nil {
+			t.seen = make(map[string]struct{}, 16)
+		}
 		if _, exists := t.seen[message.MessageID]; exists {
 			return false
 		}
@@ -839,10 +891,11 @@ func readMessages(
 			if message.Type != "danma" && message.Content == "" {
 				continue
 			}
-			if !stats.wasSent(message.MessageID) {
+			ordinal, ok := stats.sentOrdinal(message.MessageID)
+			if !ok {
 				continue
 			}
-			if !tracker.observe(message) {
+			if !tracker.observeOrdinal(ordinal, message.RoomSeq) {
 				continue
 			}
 			stats.realtime.Add(1)
@@ -923,10 +976,11 @@ func recoverReplay(
 		}
 		for _, message := range payload.Data.Items {
 			message.Type = "danma"
-			if !stats.wasSent(message.MessageID) {
+			ordinal, ok := stats.sentOrdinal(message.MessageID)
+			if !ok {
 				continue
 			}
-			if !tracker.observe(message) {
+			if !tracker.observeOrdinal(ordinal, message.RoomSeq) {
 				continue
 			}
 			stats.received.Add(1)

@@ -131,6 +131,31 @@ func TestDeliveryTrackerDeduplicatesReplayAndLive(t *testing.T) {
 	}
 }
 
+func TestDeliveryTrackerObserveOrdinalSlidingWindow(t *testing.T) {
+	tracker := newDeliveryTracker()
+	if !tracker.observeOrdinal(1, 10) {
+		t.Fatal("first ordinal should be accepted")
+	}
+	if tracker.observeOrdinal(1, 10) {
+		t.Fatal("duplicate ordinal should be rejected")
+	}
+	if !tracker.observeOrdinal(4095, 20) {
+		t.Fatal("ordinal within window should be accepted")
+	}
+	if tracker.observeOrdinal(1, 10) {
+		t.Fatal("ordinal 1 still in window should remain deduplicated")
+	}
+	if !tracker.observeOrdinal(4096, 30) {
+		t.Fatal("advancing window ordinal should be accepted")
+	}
+	if tracker.observeOrdinal(4096, 30) {
+		t.Fatal("duplicate advanced ordinal should be rejected")
+	}
+	if tracker.cursor() != 30 {
+		t.Fatalf("cursor=%d, want 30", tracker.cursor())
+	}
+}
+
 func TestAcceptedMessagesCreateExpectedFanoutOnce(t *testing.T) {
 	var stats metrics
 	stats.audience.Store(1000)

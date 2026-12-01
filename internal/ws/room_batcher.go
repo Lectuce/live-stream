@@ -3,6 +3,7 @@ package ws
 import (
 	"container/list"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"runtime"
 	"strconv"
@@ -40,15 +41,55 @@ func deliverySettings() model.DeliveryConfig {
 	d.SubscriberQueueBytes = positive(d.SubscriberQueueBytes, 16<<20, 256<<20)
 	d.RoomStreamBatches = positive(d.RoomStreamBatches, 1024, 16384)
 	d.RoomStreamBytes = positive(d.RoomStreamBytes, 16<<20, 256<<20)
-	d.StreamMinWindowMS = positive(d.StreamMinWindowMS, 20, 200)
+	if d.StreamIdleWindowMS < 0 {
+		d.StreamIdleWindowMS = 0
+	} else if d.StreamIdleWindowMS > 50 {
+		d.StreamIdleWindowMS = 50
+	}
+	d.StreamMinWindowMS = positive(d.StreamMinWindowMS, 15, 200)
 	d.StreamMaxWindowMS = positive(d.StreamMaxWindowMS, 100, 1000)
 	if d.StreamMaxWindowMS < d.StreamMinWindowMS {
 		d.StreamMaxWindowMS = d.StreamMinWindowMS
 	}
+	d.ReactorWorkers = positive(d.ReactorWorkers, max(4, runtime.NumCPU()*2), 64)
 	// This code path is deliberately retired. Keep the fields only so older
 	// configuration files continue to decode without changing wire behavior.
 	d.SharedWriters = false
 	return d
+}
+
+const (
+	wsOpcodeText  byte = 0x1
+	wsOpcodeClose byte = 0x8
+	wsOpcodePing  byte = 0x9
+)
+
+var staticPingFrame = []byte{0x80 | wsOpcodePing, 0x00}
+
+// encodeWSFrame builds an unmasked RFC 6455 server-to-client frame once so all
+// connections in a room can share and write the exact same backing slice.
+func encodeWSFrame(opcode byte, payload []byte) []byte {
+	n := len(payload)
+	headerLen := 2
+	if n >= 126 && n <= 65535 {
+		headerLen = 4
+	} else if n > 65535 {
+		headerLen = 10
+	}
+	frame := make([]byte, headerLen+n)
+	frame[0] = 0x80 | opcode
+	switch headerLen {
+	case 2:
+		frame[1] = byte(n)
+	case 4:
+		frame[1] = 126
+		binary.BigEndian.PutUint16(frame[2:4], uint16(n))
+	case 10:
+		frame[1] = 127
+		binary.BigEndian.PutUint64(frame[2:10], uint64(n))
+	}
+	copy(frame[headerLen:], payload)
+	return frame
 }
 
 type encodedDanma struct {
@@ -56,6 +97,7 @@ type encodedDanma struct {
 	seq uint64
 }
 type wireFrame struct {
+	raw          []byte
 	message      *websocket.PreparedMessage
 	policy       bool
 	first, last  uint64
@@ -71,9 +113,21 @@ func batchPrefix(roomID uint64) string {
 }
 
 func makeWireGroup(id uint64, items []encodedDanma) (*wireGroup, error) {
+	return makeWireGroupWithPrepared(id, items, true)
+}
+
+func makeWireGroupWithPrepared(id uint64, items []encodedDanma, includePrepared bool) (*wireGroup, error) {
 	prepare := func(data []byte, first, last uint64, count int) (wireFrame, error) {
-		msg, err := websocket.NewPreparedMessage(websocket.TextMessage, data)
-		return wireFrame{message: msg, first: first, last: last, count: count, bytes: len(data)}, err
+		raw := encodeWSFrame(wsOpcodeText, data)
+		var msg *websocket.PreparedMessage
+		if includePrepared {
+			var err error
+			msg, err = websocket.NewPreparedMessage(websocket.TextMessage, data)
+			if err != nil {
+				return wireFrame{}, err
+			}
+		}
+		return wireFrame{raw: raw, message: msg, first: first, last: last, count: count, bytes: len(data)}, nil
 	}
 	data := items[0].raw
 	if len(items) > 1 {

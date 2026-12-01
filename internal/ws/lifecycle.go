@@ -19,6 +19,11 @@ func (h *Hub) requestClientClose(c *Client, code int, reason string) {
 	if !c.closing.CompareAndSwap(false, true) {
 		return
 	}
+	if c.reactorManaged && h.reactor != nil {
+		h.metrics.closeQueued.Add(1)
+		h.reactor.closeClient(c, code, reason)
+		return
+	}
 	select {
 	case h.closeQueue <- closeRequest{c, code, reason}:
 		h.metrics.closeQueued.Add(1)
@@ -35,7 +40,7 @@ func (h *Hub) closeWorker() {
 			return
 		case request := <-h.closeQueue:
 			c := request.client
-			if c.conn != nil {
+			if c.conn != nil && !c.reactorManaged {
 				_ = c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(request.code, request.reason), time.Now().Add(100*time.Millisecond))
 			}
 			c.closeConnection()

@@ -46,8 +46,11 @@ type DeliveryConfig struct {
 	RoomStreamEnabled       bool `mapstructure:"room_stream_enabled"`
 	RoomStreamBatches       int  `mapstructure:"room_stream_batches"`
 	RoomStreamBytes         int  `mapstructure:"room_stream_bytes"`
+	StreamIdleWindowMS      int  `mapstructure:"stream_idle_window_ms"`
 	StreamMinWindowMS       int  `mapstructure:"stream_min_window_ms"`
 	StreamMaxWindowMS       int  `mapstructure:"stream_max_window_ms"`
+	ReactorEnabled          bool `mapstructure:"reactor_enabled"`
+	ReactorWorkers          int  `mapstructure:"reactor_workers"`
 }
 
 type DanmakuConfig struct {

@@ -19,9 +19,10 @@ func TestLoadConfigDecodesDanmakuPolicies(t *testing.T) {
 		t.Fatalf("unexpected websocket writer settings: %+v", cfg.Danmaku.Delivery)
 	}
 	if !cfg.Danmaku.Delivery.RoomStreamEnabled || cfg.Danmaku.Delivery.RoomStreamBatches != 1024 ||
-		cfg.Danmaku.Delivery.RoomStreamBytes != 16777216 || cfg.Danmaku.Delivery.StreamMinWindowMS != 20 ||
-		cfg.Danmaku.Delivery.StreamMaxWindowMS != 100 {
-		t.Fatalf("unexpected room stream settings: %+v", cfg.Danmaku.Delivery)
+		cfg.Danmaku.Delivery.RoomStreamBytes != 16777216 || cfg.Danmaku.Delivery.StreamIdleWindowMS != 0 ||
+		cfg.Danmaku.Delivery.StreamMinWindowMS != 15 || cfg.Danmaku.Delivery.StreamMaxWindowMS != 100 ||
+		!cfg.Danmaku.Delivery.ReactorEnabled || cfg.Danmaku.Delivery.ReactorWorkers != 0 {
+		t.Fatalf("unexpected room stream / reactor settings: %+v", cfg.Danmaku.Delivery)
 	}
 	if !cfg.Danmaku.Delivery.SubscriberDecoupling || cfg.Danmaku.Delivery.SubscriberQueueCapacity != 1024 || cfg.Danmaku.Delivery.SubscriberQueueBytes != 16777216 {
 		t.Fatalf("unexpected subscriber queue settings: %+v", cfg.Danmaku.Delivery)

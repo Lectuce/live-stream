@@ -108,37 +108,31 @@ func (s *roomStream) pendingStats() (messages, bytes int64) {
 }
 
 func (s *roomStream) aggregationWindowLocked() time.Duration {
+	idleWindow := time.Duration(s.hub.delivery.StreamIdleWindowMS) * time.Millisecond
+	if idleWindow < 0 {
+		idleWindow = 0
+	}
 	minWindow := time.Duration(s.hub.delivery.StreamMinWindowMS) * time.Millisecond
 	maxWindow := time.Duration(s.hub.delivery.StreamMaxWindowMS) * time.Millisecond
 	if minWindow <= 0 {
-		minWindow = 20 * time.Millisecond
+		minWindow = 15 * time.Millisecond
 	}
 	if maxWindow <= minWindow {
-		return minWindow
+		return max(minWindow, idleWindow)
 	}
 	if s.ewmaInterval <= 0 {
-		return minWindow
+		return idleWindow
 	}
-	clients := s.clients.Load()
-	var loadRatio float64
-	if clients > 0 {
-		// Estimate fanout deliveries/sec. Low fanout keeps minWindow (20ms) for
-		// snappy delivery; high fanout expands up to maxWindow (100ms) to coalesce batches.
-		fanoutRate := float64(clients) / s.ewmaInterval.Seconds()
-		const lowFanoutRate = 10000.0
-		const highFanoutRate = 50000.0
-		loadRatio = (fanoutRate - lowFanoutRate) / (highFanoutRate - lowFanoutRate)
-	} else {
-		// Standalone stream fallback without Hub registrations:
-		// sparse arrivals (>= maxWindow) stay at minWindow; dense arrivals (<= minWindow) expand to maxWindow.
-		loadRatio = float64(maxWindow-s.ewmaInterval) / float64(maxWindow-minWindow)
+	inboundQPS := 1.0 / s.ewmaInterval.Seconds()
+	const lowInboundQPS = 20.0
+	const highInboundQPS = 100.0
+	if inboundQPS <= lowInboundQPS {
+		return idleWindow
 	}
-	if loadRatio <= 0 {
-		return minWindow
-	}
-	if loadRatio >= 1 {
+	if inboundQPS >= highInboundQPS {
 		return maxWindow
 	}
+	loadRatio := (inboundQPS - lowInboundQPS) / (highInboundQPS - lowInboundQPS)
 	return minWindow + time.Duration(loadRatio*float64(maxWindow-minWindow))
 }
 
@@ -169,19 +163,24 @@ func (s *roomStream) append(item encodedDanma, now time.Time) {
 	if len(s.pending) > 0 && s.pendingBytes+1+itemBytes > s.hub.delivery.MaxBytes {
 		s.flushLocked()
 	}
+	immediate := false
 	if len(s.pending) == 0 {
 		s.pendingAt = now
 		s.pendingBytes = base
 		window := s.aggregationWindowLocked()
-		s.timerGen++
-		generation := s.timerGen
-		s.timer = time.AfterFunc(window, func() { s.flushGeneration(generation) })
+		if window <= 0 {
+			immediate = true
+		} else {
+			s.timerGen++
+			generation := s.timerGen
+			s.timer = time.AfterFunc(window, func() { s.flushGeneration(generation) })
+		}
 	} else {
 		s.pendingBytes++
 	}
 	s.pending = append(s.pending, item)
 	s.pendingBytes += itemBytes
-	if len(s.pending) >= s.hub.delivery.MaxMessages || s.pendingBytes >= s.hub.delivery.MaxBytes {
+	if immediate || s.timer == nil || len(s.pending) >= s.hub.delivery.MaxMessages || s.pendingBytes >= s.hub.delivery.MaxBytes {
 		s.flushLocked()
 	}
 }
@@ -205,7 +204,7 @@ func (s *roomStream) flushLocked() {
 	}
 	s.timerGen++
 	items := append([]encodedDanma(nil), s.pending...)
-	group, err := makeWireGroup(s.roomID, items)
+	group, err := makeWireGroupWithPrepared(s.roomID, items, !s.hub.usesReactor())
 	if err != nil {
 		s.pending = s.pending[:0]
 		s.pendingBytes = 0
@@ -238,6 +237,11 @@ func (s *roomStream) flushLocked() {
 	s.bytes += batch.bytes
 	s.next++
 
+	if s.hub.usesReactor() {
+		s.publishViewLocked(s.notify)
+		s.hub.notifyReactorStream(s)
+		return
+	}
 	oldNotify := s.notify
 	nextNotify := make(chan struct{})
 	s.notify = nextNotify

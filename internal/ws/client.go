@@ -65,7 +65,9 @@ func (c *Client) rememberGap(after, latest uint64) {
 		}
 		if c.pendingGap.CompareAndSwap(previous, &gap) {
 			if previous == nil {
-				if c.hub.sharedWriters {
+				if c.reactorManaged && c.hub != nil && c.hub.reactor != nil {
+					c.hub.reactor.enqueueControl(c)
+				} else if c.hub.sharedWriters {
 					c.hub.scheduleWrite(c)
 				} else {
 					select {
@@ -138,8 +140,22 @@ type Client struct {
 	streamAttached  atomic.Bool
 	streamReady     chan struct{}
 	streamReadyOnce sync.Once
-	streamNext      uint64 // accessed only by this connection's writePump
+	streamNext      uint64 // accessed only by this connection's writer / shard reactor
 	streamFloorSeq  uint64
+
+	reactorManaged bool
+	netConn        net.Conn
+	rawConn        syscall.RawConn
+	rawFD          int
+	reactorIdx     int
+	reactorRoomIdx int
+	reactorPoller  *reactorPoller
+	reactorArmed   atomic.Bool
+	pendingTail    []byte
+	blockedSince   time.Time
+	reactorCtrlMu  sync.Mutex
+	reactorCtrl    [][]byte
+	reactorState   []byte
 }
 
 func NewClient(
@@ -155,6 +171,7 @@ func NewClient(
 	if len(initialLikeCount) > 0 {
 		likeCount = initialLikeCount[0]
 	}
+	reactorManaged := hub != nil && hub.usesReactor() && !hub.delivery.Compression
 	client := &Client{
 		batchCapable:     conn != nil && conn.Subprotocol() == batchProtocol,
 		hub:              hub,
@@ -165,13 +182,21 @@ func NewClient(
 		initialLikeCount: likeCount,
 		connectionID:     connectionID,
 		fanoutShard:      int(connectionID % fanoutShardCount),
-		send:             make(chan outboundFrame, clientQueueSize+controlQueueSize),
-		control:          make(chan *websocket.PreparedMessage, controlQueueSize),
-		state:            make(chan *websocket.PreparedMessage, 1),
 		streamReady:      make(chan struct{}),
+		rawFD:            -1,
+		reactorIdx:       -1,
+		reactorRoomIdx:   -1,
+		reactorManaged:   reactorManaged,
 	}
-	if !hub.sharedWriters {
-		client.gapWake = make(chan struct{}, 1)
+	if reactorManaged {
+		client.netConn, client.rawConn, client.rawFD = extractRawConn(conn)
+	} else {
+		client.send = make(chan outboundFrame, clientQueueSize+controlQueueSize)
+		client.control = make(chan *websocket.PreparedMessage, controlQueueSize)
+		client.state = make(chan *websocket.PreparedMessage, 1)
+		if hub == nil || !hub.sharedWriters {
+			client.gapWake = make(chan struct{}, 1)
+		}
 	}
 	client.nextPingAt.Store(time.Now().Add(initialPingDelay(connectionID)).UnixNano())
 	return client
@@ -290,6 +315,43 @@ func (c *Client) queueFrame(frame outboundFrame, now time.Time) {
 	c.hub.scheduleWrite(c)
 }
 
+func (c *Client) trySendReactorControl(raw []byte) enqueueResult {
+	if c.closing.Load() {
+		return enqueueClosed
+	}
+	c.reactorCtrlMu.Lock()
+	if c.sendClosed || c.closing.Load() {
+		c.reactorCtrlMu.Unlock()
+		return enqueueClosed
+	}
+	if len(c.reactorCtrl) >= controlQueueSize {
+		c.reactorCtrlMu.Unlock()
+		return enqueueFull
+	}
+	c.reactorCtrl = append(c.reactorCtrl, raw)
+	c.reactorCtrlMu.Unlock()
+	if c.hub != nil && c.hub.reactor != nil {
+		c.hub.reactor.enqueueControl(c)
+	}
+	return enqueueOK
+}
+
+func (c *Client) popReactorControl() ([]byte, bool) {
+	c.reactorCtrlMu.Lock()
+	if len(c.reactorCtrl) == 0 {
+		c.reactorCtrlMu.Unlock()
+		return nil, false
+	}
+	raw := c.reactorCtrl[0]
+	c.reactorCtrl[0] = nil
+	c.reactorCtrl = c.reactorCtrl[1:]
+	if len(c.reactorCtrl) == 0 && cap(c.reactorCtrl) > controlQueueSize {
+		c.reactorCtrl = nil
+	}
+	c.reactorCtrlMu.Unlock()
+	return raw, true
+}
+
 func (c *Client) trySendControl(message *websocket.PreparedMessage) enqueueResult {
 	c.sendMu.RLock()
 	defer c.sendMu.RUnlock()
@@ -362,12 +424,23 @@ func (c *Client) closeSend() {
 		return
 	}
 	c.sendClosed = true
-	close(c.send)
-	for f := range c.send {
-		c.account(f, -1)
+	if c.send != nil {
+		close(c.send)
+		for f := range c.send {
+			c.account(f, -1)
+		}
 	}
-	close(c.control)
-	close(c.state)
+	if c.control != nil {
+		close(c.control)
+	}
+	if c.state != nil {
+		close(c.state)
+	}
+	if c.reactorManaged {
+		c.reactorCtrlMu.Lock()
+		c.reactorCtrl = nil
+		c.reactorCtrlMu.Unlock()
+	}
 }
 
 func (c *Client) signalUnregister() {
@@ -382,6 +455,9 @@ func (c *Client) signalUnregister() {
 func (c *Client) closeConnection() {
 	c.closing.Store(true)
 	c.closeOnce.Do(func() {
+		if c.reactorPoller != nil && c.rawFD >= 0 && c.reactorArmed.Swap(false) {
+			c.reactorPoller.disarm(c.rawFD)
+		}
 		if c.conn != nil {
 			_ = c.conn.Close()
 		}
@@ -410,6 +486,7 @@ func (c *Client) readPump() {
 		c.signalUnregister()
 	}()
 
+	c.conn.SetReadLimit(64 * 1024)
 	if err := c.conn.SetReadDeadline(time.Now().Add(pongWait)); err != nil {
 		log.Printf("websocket set read deadline failed: room_id=%d connection_id=%d err=%v", c.RoomID, c.connectionID, err)
 		return

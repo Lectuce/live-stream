@@ -50,8 +50,12 @@ danmaku:
     room_stream_enabled: true
     room_stream_batches: 1024
     room_stream_bytes: 16777216
-    stream_min_window_ms: 20
+    stream_idle_window_ms: 0
+    stream_min_window_ms: 15
     stream_max_window_ms: 100
+    # 少量分片 Reactor 写循环替代每连接 writePump，并直接复用预编码 RFC6455 原始帧。
+    reactor_enabled: true
+    reactor_workers: 0
   # 最近弹幕用于 WebSocket 出现缺口或重连后的快速补拉。超过该窗口时回源 MySQL。
   replay:
     max_inflight: 8

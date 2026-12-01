@@ -17,8 +17,8 @@ func TestDeliverySettingsRetiresSharedWriters(t *testing.T) {
 	if d.SharedWriters {
 		t.Fatal("shared_writers must stay retired")
 	}
-	if d.StreamMinWindowMS != 20 || d.StreamMaxWindowMS != 100 {
-		t.Fatalf("unexpected adaptive stream windows: %+v", d)
+	if d.StreamIdleWindowMS != 0 || d.StreamMinWindowMS != 15 || d.StreamMaxWindowMS != 100 || d.ReactorWorkers < 4 {
+		t.Fatalf("unexpected adaptive stream / reactor settings: %+v", d)
 	}
 }
 
@@ -28,28 +28,28 @@ func TestRoomStreamAdaptiveWindowRange(t *testing.T) {
 	s.setClients(8000)
 
 	s.mu.Lock()
-	if w := s.aggregationWindowLocked(); w != 20*time.Millisecond {
+	if w := s.aggregationWindowLocked(); w != 0 {
 		s.mu.Unlock()
-		t.Fatalf("initial window=%s, want 20ms", w)
+		t.Fatalf("initial window=%s, want 0", w)
 	}
-	// Sparse traffic on 8000 connections (< 10k/s fanout): stays at min 20ms.
-	s.ewmaInterval = 2 * time.Second
-	if w := s.aggregationWindowLocked(); w != 20*time.Millisecond {
-		s.mu.Unlock()
-		t.Fatalf("sparse window=%s, want 20ms", w)
-	}
-	// Moderate fanout (8000 / 0.4s = 20k/s): expands between 20ms and 100ms.
-	s.ewmaInterval = 400 * time.Millisecond
-	mid := s.aggregationWindowLocked()
-	if mid <= 20*time.Millisecond || mid >= 100*time.Millisecond {
-		s.mu.Unlock()
-		t.Fatalf("mid fanout window=%s, want strictly between 20ms and 100ms", mid)
-	}
-	// Heavy fanout (8000 / 0.1s = 80k/s): reaches max 100ms.
+	// Low inbound traffic (10 msg/s <= 20 msg/s), even with 8000 clients, stays at idle window (0ms).
 	s.ewmaInterval = 100 * time.Millisecond
+	if w := s.aggregationWindowLocked(); w != 0 {
+		s.mu.Unlock()
+		t.Fatalf("low-rate window=%s, want 0", w)
+	}
+	// Moderate inbound rate (60 msg/s): expands between 15ms and 100ms.
+	s.ewmaInterval = time.Second / 60
+	mid := s.aggregationWindowLocked()
+	if mid <= 15*time.Millisecond || mid >= 100*time.Millisecond {
+		s.mu.Unlock()
+		t.Fatalf("mid-rate window=%s, want strictly between 15ms and 100ms", mid)
+	}
+	// Heavy inbound rate (>= 100 msg/s): reaches max 100ms.
+	s.ewmaInterval = 8 * time.Millisecond
 	if w := s.aggregationWindowLocked(); w != 100*time.Millisecond {
 		s.mu.Unlock()
-		t.Fatalf("heavy fanout window=%s, want 100ms", w)
+		t.Fatalf("heavy-rate window=%s, want 100ms", w)
 	}
 	s.mu.Unlock()
 }
@@ -59,6 +59,7 @@ func TestRoomStreamCoalescesUnreadRangeAndTracksJoinFloor(t *testing.T) {
 	h.delivery.RoomStreamEnabled = true
 	h.delivery.RoomStreamBatches = 2
 	h.delivery.MaxMessages = 2
+	h.delivery.StreamIdleWindowMS = 10
 
 	s := newRoomStream(h, 9)
 	now := time.Now()
@@ -101,6 +102,7 @@ func TestRoomStreamWritePumpBatchesWithoutBroadcastWorkers(t *testing.T) {
 	h.delivery.RoomStreamEnabled = true
 	h.delivery.Batching = true
 	h.delivery.MaxMessages = 8
+	h.delivery.StreamIdleWindowMS = 10
 	h.delivery.StreamMinWindowMS = 20
 	h.delivery.StreamMaxWindowMS = 200
 	go h.Run()

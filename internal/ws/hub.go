@@ -57,6 +57,7 @@ type Hub struct {
 	writerReady     chan *Client
 	writerWorkers   int
 	writerQuantum   int
+	reactor         *reactorHub
 	presenceMu      sync.Mutex
 	presenceDirty   map[uint64]struct{}
 	presencePeriod  time.Duration
@@ -66,6 +67,9 @@ type Hub struct {
 
 func NewHub() *Hub {
 	h := newHub(runtime.NumCPU() * 2)
+	if h.delivery.ReactorEnabled && h.delivery.RoomStreamEnabled && !h.delivery.Compression {
+		h.reactor = newReactorHub(h, h.delivery.ReactorWorkers)
+	}
 	if h.delivery.SharedWriters {
 		h.sharedWriters = true
 		h.writerWorkers = h.delivery.WriterWorkers
@@ -73,6 +77,23 @@ func NewHub() *Hub {
 		h.writerReady = make(chan *Client, 65536)
 	}
 	return h
+}
+
+func (h *Hub) usesReactor() bool {
+	return h != nil && h.reactor != nil
+}
+
+func (h *Hub) enableReactor() {
+	if h == nil || h.reactor != nil || !h.delivery.ReactorEnabled || !h.delivery.RoomStreamEnabled || h.delivery.Compression {
+		return
+	}
+	h.reactor = newReactorHub(h, h.delivery.ReactorWorkers)
+}
+
+func (h *Hub) notifyReactorStream(s *roomStream) {
+	if h != nil && h.reactor != nil {
+		h.reactor.notifyStream(s)
+	}
 }
 
 func newHub(workerNum int) *Hub {
@@ -268,6 +289,9 @@ func (h *Hub) Run() {
 			start(func() { h.broadcastWorker(q) })
 		}
 	}
+	if h.reactor != nil {
+		h.reactor.start()
+	}
 	start(h.presenceWorker)
 	start(h.metricsWorker)
 	h.mu.Unlock()
@@ -342,6 +366,9 @@ func (h *Hub) handleRegister(client *Client) {
 	if currentPolicy != nil {
 		h.enqueueDeliveryPolicy(client, *currentPolicy)
 	}
+	if client.reactorManaged && h.reactor != nil {
+		h.reactor.addClient(client, room.stream)
+	}
 	h.markPresenceDirty(client.RoomID)
 }
 
@@ -380,6 +407,9 @@ func (h *Hub) handleUnregister(client *Client) {
 	}
 	room.mu.Unlock()
 	h.mu.Unlock()
+	if client.reactorManaged && h.reactor != nil {
+		h.reactor.removeClient(client)
+	}
 	if closedStream != nil {
 		closedStream.close()
 	}
@@ -488,6 +518,15 @@ func (h *Hub) broadcastStateToRoom(msg *Message) {
 	defer func() {
 		h.metrics.broadcastDuration.observe(time.Since(startedAt))
 	}()
+	if h.usesReactor() {
+		data, err := json.Marshal(msg)
+		if err != nil {
+			log.Printf("prepare websocket state broadcast failed: %v", err)
+			return
+		}
+		h.reactor.broadcastState(msg.RoomID, encodeWSFrame(wsOpcodeText, data))
+		return
+	}
 	frame, err := prepareMessage(msg)
 	if err != nil {
 		log.Printf("prepare websocket state broadcast failed: %v", err)
@@ -511,6 +550,36 @@ func (h *Hub) broadcastStateToRoom(msg *Message) {
 }
 
 func (h *Hub) broadcastControlToRoom(msg *Message) {
+	if h.usesReactor() {
+		data, err := json.Marshal(msg)
+		if err != nil {
+			log.Printf("prepare websocket control broadcast failed: %v", err)
+			return
+		}
+		raw := encodeWSFrame(wsOpcodeText, data)
+		for shard := 0; shard < fanoutShardCount; shard++ {
+			h.mu.Lock()
+			room := h.rooms[msg.RoomID]
+			if room == nil {
+				h.mu.Unlock()
+				return
+			}
+			h.mu.Unlock()
+			for _, client := range room.snapshotShard(shard) {
+				var res enqueueResult
+				if client.reactorManaged {
+					res = client.trySendReactorControl(raw)
+				} else if frame, err := websocket.NewPreparedMessage(websocket.TextMessage, data); err == nil {
+					res = client.trySendControl(frame)
+				}
+				if res == enqueueFull {
+					h.metrics.controlQueueFullTotal.Add(1)
+					h.requestClientClose(client, 4001, "control_queue_full")
+				}
+			}
+		}
+		return
+	}
 	frame, err := prepareMessage(msg)
 	if err != nil {
 		log.Printf("prepare websocket control broadcast failed: %v", err)
@@ -592,6 +661,18 @@ func (h *Hub) broadcastRoomShard(room *Room, shard int, frame *websocket.Prepare
 }
 
 func (h *Hub) enqueueJSON(client *Client, value any) {
+	if client != nil && client.reactorManaged {
+		data, err := json.Marshal(value)
+		if err != nil {
+			log.Printf("prepare websocket response failed: %v", err)
+			return
+		}
+		if result := client.trySendReactorControl(encodeWSFrame(wsOpcodeText, data)); result == enqueueFull {
+			h.metrics.controlQueueFullTotal.Add(1)
+			h.requestClientClose(client, 4001, "control_queue_full")
+		}
+		return
+	}
 	frame, err := prepareMessage(value)
 	if err != nil {
 		log.Printf("prepare websocket response failed: %v", err)
