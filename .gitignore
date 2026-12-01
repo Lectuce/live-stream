@@ -1,5 +1,7 @@
 live-stream
 *.log
+__pycache__/
+*.py[cod]
 .idea/
 .vscode/
 .env
