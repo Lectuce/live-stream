@@ -30,7 +30,7 @@ danmaku:
     batching: true
     compression: true
     fair_scheduling: true
-    shared_writers: false
+    shared_writers: true
     writer_workers: 128
     writer_quantum: 4
     write_timeout_ms: 1000

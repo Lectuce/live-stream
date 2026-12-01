@@ -617,17 +617,20 @@ func (c *Client) recordWriteError(err error) bool {
 	return false
 }
 
+func (c *Client) writeTimeout() time.Duration {
+	if c.hub.sharedWriters && c.hub.delivery.WriteTimeoutMS > 0 {
+		return time.Duration(c.hub.delivery.WriteTimeoutMS) * time.Millisecond
+	}
+	return writeWait
+}
+
 // All data branches share deadline/error accounting and cursor advancement.
 func (c *Client) writePrepared(message *websocket.PreparedMessage, data bool) bool {
 	started := time.Now()
 	if data {
 		defer func() { c.hub.metrics.writeCycleDuration.observe(time.Since(started)) }()
 	}
-	timeout := writeWait
-	if c.hub.delivery.WriteTimeoutMS > 0 {
-		timeout = time.Duration(c.hub.delivery.WriteTimeoutMS) * time.Millisecond
-	}
-	err := c.conn.SetWriteDeadline(started.Add(timeout))
+	err := c.conn.SetWriteDeadline(started.Add(c.writeTimeout()))
 	if data {
 		c.hub.metrics.writeDeadlineDuration.observe(time.Since(started))
 	}

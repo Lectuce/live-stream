@@ -152,6 +152,19 @@ func TestWriteFailureCountedWithoutAdvancingCursor(t *testing.T) {
 	}
 }
 
+func TestWriteTimeoutDependsOnWriterMode(t *testing.T) {
+	h := newHub(1)
+	h.delivery.WriteTimeoutMS = 200
+	c := NewClient(h, nil, 1, 1, "writer")
+	if timeout := c.writeTimeout(); timeout != writeWait {
+		t.Fatalf("per-connection timeout=%s, want %s", timeout, writeWait)
+	}
+	h.sharedWriters = true
+	if timeout := c.writeTimeout(); timeout != 200*time.Millisecond {
+		t.Fatalf("shared-writer timeout=%s, want 200ms", timeout)
+	}
+}
+
 func TestWritePriorityBurstStillDeliversData(t *testing.T) {
 	c, peer := socketTestClient(t)
 	control, _ := prepareMessage(map[string]any{"type": "accepted"})
@@ -249,37 +262,33 @@ func TestRoomWritersRecoverTogether(t *testing.T) {
 }
 
 func TestStoppedReaderDoesNotBlockOtherViewer(t *testing.T) {
-	for _, shared := range []bool{false, true} {
-		t.Run("shared="+strconv.FormatBool(shared), func(t *testing.T) {
-			h := newHub(1)
-			h.sharedWriters, h.writerQuantum = shared, 4
-			h.writerReady = make(chan *Client, 4)
-			h.delivery.WriteTimeoutMS = 200
-			slow, _ := socketClientOnTransport(t, h, true)
-			healthy, peer := socketClientOnHub(t, h)
-			small, _ := prepareMessage(map[string]string{"type": "danma"})
-			slow.trySendData(small, 1, false, clientQueueSize)
-			healthy.trySendData(small, 1, false, clientQueueSize)
-			startTestWriters(t, h, []*Client{slow, healthy})
-			_ = peer.SetReadDeadline(time.Now().Add(3 * time.Second))
-			if _, _, err := peer.ReadMessage(); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case c := <-h.unregister:
-				if c != slow || slow.lastWrittenSeq.Load() != 0 {
-					t.Fatal("wrong connection closed or cursor advanced")
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("blocked write did not terminate")
-			}
-			healthy.trySendData(small, 2, false, clientQueueSize)
-			if _, _, err := peer.ReadMessage(); err != nil {
-				t.Fatal(err)
-			}
-			if h.metrics.writeErrorsTotal.Load() != 1 || healthy.isClosing() {
-				t.Fatal("slow viewer affected healthy writer")
-			}
-		})
+	h := newHub(1)
+	h.sharedWriters, h.writerQuantum = true, 4
+	h.writerReady = make(chan *Client, 4)
+	h.delivery.WriteTimeoutMS = 200
+	slow, _ := socketClientOnTransport(t, h, true)
+	healthy, peer := socketClientOnHub(t, h)
+	small, _ := prepareMessage(map[string]string{"type": "danma"})
+	slow.trySendData(small, 1, false, clientQueueSize)
+	healthy.trySendData(small, 1, false, clientQueueSize)
+	startTestWriters(t, h, []*Client{slow, healthy})
+	_ = peer.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, _, err := peer.ReadMessage(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case c := <-h.unregister:
+		if c != slow || slow.lastWrittenSeq.Load() != 0 {
+			t.Fatal("wrong connection closed or cursor advanced")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("blocked write did not terminate")
+	}
+	healthy.trySendData(small, 2, false, clientQueueSize)
+	if _, _, err := peer.ReadMessage(); err != nil {
+		t.Fatal(err)
+	}
+	if h.metrics.writeErrorsTotal.Load() != 1 || healthy.isClosing() {
+		t.Fatal("slow viewer affected healthy writer")
 	}
 }

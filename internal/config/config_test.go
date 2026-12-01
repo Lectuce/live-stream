@@ -14,7 +14,7 @@ func TestLoadConfigDecodesDanmakuPolicies(t *testing.T) {
 	if cfg.Danmaku.RecentCache.Size != 1000 || cfg.Danmaku.RecentCache.TTLSeconds != 300 {
 		t.Fatalf("unexpected recent cache config: %+v", cfg.Danmaku.RecentCache)
 	}
-	if cfg.Danmaku.Delivery.SharedWriters || cfg.Danmaku.Delivery.WriterWorkers != 128 ||
+	if !cfg.Danmaku.Delivery.SharedWriters || cfg.Danmaku.Delivery.WriterWorkers != 128 ||
 		cfg.Danmaku.Delivery.WriterQuantum != 4 || cfg.Danmaku.Delivery.WriteTimeoutMS != 1000 {
 		t.Fatalf("unexpected websocket writer settings: %+v", cfg.Danmaku.Delivery)
 	}
