@@ -2,12 +2,15 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,9 +21,39 @@ import (
 	"live-stream/internal/service"
 )
 
-const maxVideoBytes int64 = 100 << 20
+const defaultMaxVideoBytes int64 = 100 << 20
 
-var videoUploadSlot = make(chan struct{}, 1)
+var (
+	videoUploadOnce sync.Once
+	videoUploadSlot chan struct{}
+)
+
+func configuredMaxVideoBytes() int64 {
+	if raw := strings.TrimSpace(os.Getenv("VIDEO_MAX_UPLOAD_MB")); raw != "" {
+		if mb, err := strconv.ParseInt(raw, 10, 64); err == nil && mb >= 1 && mb <= 2048 {
+			return mb << 20
+		}
+	}
+	return defaultMaxVideoBytes
+}
+
+func acquireVideoUploadSlot() (func(), bool) {
+	videoUploadOnce.Do(func() {
+		capacity := 1
+		if raw := strings.TrimSpace(os.Getenv("VIDEO_UPLOAD_CONCURRENCY")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 64 {
+				capacity = n
+			}
+		}
+		videoUploadSlot = make(chan struct{}, capacity)
+	})
+	select {
+	case videoUploadSlot <- struct{}{}:
+		return func() { <-videoUploadSlot }, true
+	default:
+		return nil, false
+	}
+}
 
 func trustedUploadOrigin(c *gin.Context) bool {
 	origin := c.GetHeader("Origin")
@@ -59,18 +92,18 @@ func UploadVideo(c *gin.Context) {
 		videoError(c, err)
 		return
 	}
-	select {
-	case videoUploadSlot <- struct{}{}:
-		defer func() { <-videoUploadSlot }()
-	default:
+	release, acquired := acquireVideoUploadSlot()
+	if !acquired {
 		c.Header("Retry-After", "5")
 		c.JSON(429, gin.H{"message": "另一个视频正在上传，请稍后重试"})
 		return
 	}
+	defer release()
+	limitBytes := configuredMaxVideoBytes()
 	controller := http.NewResponseController(c.Writer)
 	_ = controller.SetReadDeadline(time.Now().Add(3 * time.Minute))
 	defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxVideoBytes+(1<<20))
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limitBytes+(1<<20))
 	reader, err := c.Request.MultipartReader()
 	if err != nil {
 		c.JSON(400, gin.H{"message": "请使用 multipart/form-data 上传"})
@@ -97,9 +130,9 @@ func UploadVideo(c *gin.Context) {
 		c.JSON(400, gin.H{"message": "只接受一个名为 file 的 MP4 文件字段"})
 		return
 	}
-	n, err := io.Copy(temp, io.LimitReader(part, maxVideoBytes+1))
-	if n > maxVideoBytes {
-		c.JSON(413, gin.H{"message": "视频不能超过 100 MiB"})
+	n, err := io.Copy(temp, io.LimitReader(part, limitBytes+1))
+	if n > limitBytes {
+		c.JSON(413, gin.H{"message": fmt.Sprintf("视频不能超过 %d MiB", limitBytes>>20)})
 		return
 	}
 	if err != nil || n == 0 {

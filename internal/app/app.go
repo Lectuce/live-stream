@@ -31,13 +31,19 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	a := application{hub: hub, servers: []*http.Server{server, newDiagnosticsServer(hub)}}
+	realtimeCtrl := newRealtimeConsumerController()
+	a := application{
+		hub:          hub,
+		realtimeCtrl: realtimeCtrl,
+		servers:      []*http.Server{server, newDiagnosticsServer(hub, realtimeCtrl)},
+	}
 	return a.run(ctx)
 }
 
 type application struct {
-	hub     *ws.Hub
-	servers []*http.Server
+	hub          *ws.Hub
+	realtimeCtrl *realtimeConsumerController
+	servers      []*http.Server
 }
 
 func (a *application) run(ctx context.Context) (result error) {

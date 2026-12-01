@@ -218,7 +218,7 @@ def run_video_review(author, admin, video_file, samples, concurrency):
         raise
 
 
-def traverse_feed(client, path, id_field, max_pages=30):
+def traverse_feed(client, path, id_field, max_pages=200):
     cursor = ""
     returned = []
     first_path = ""

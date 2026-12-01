@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"os"
 	"time"
 
 	"encoding/json"
@@ -29,7 +30,7 @@ func newHTTPServer(hub *ws.Hub) (*http.Server, error) {
 	return &http.Server{Addr: ":9000", Handler: router, ReadHeaderTimeout: 5 * time.Second}, nil
 }
 
-func newDiagnosticsServer(hub *ws.Hub) *http.Server {
+func newDiagnosticsServer(hub *ws.Hub, realtimeCtrl *realtimeConsumerController) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/debug/pprof/", pprof.Index)
 	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
@@ -39,6 +40,36 @@ func newDiagnosticsServer(hub *ws.Hub) *http.Server {
 	mux.Handle("/debug/ws/metrics", hub.MetricsHandler())
 	mux.Handle("/debug/replay/metrics", middleware.ReplayMetricsHandler())
 	mux.Handle("/debug/kafka/realtime", kafka.RealtimeMetricsHandler())
+	if os.Getenv("BENCH_DIAGNOSTICS_CONSUMER_CONTROL") == "1" && realtimeCtrl != nil {
+		mux.HandleFunc("/debug/kafka/realtime/pause", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if err := realtimeCtrl.Pause(15 * time.Second); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"running": realtimeCtrl.Running(), "paused": !realtimeCtrl.Running()})
+		})
+		mux.HandleFunc("/debug/kafka/realtime/resume", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if err := realtimeCtrl.Resume(); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"running": realtimeCtrl.Running()})
+		})
+		mux.HandleFunc("/debug/kafka/realtime/status", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"running": realtimeCtrl.Running()})
+		})
+	}
 	mux.Handle("/debug/mysql/metrics", dao.MySQLMetricsHandler())
 	mux.HandleFunc("/debug/danma-trace/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
