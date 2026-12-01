@@ -223,7 +223,7 @@ func verifyLiveFeed(ctx context.Context, store *storage, client *http.Client, ba
 		var envelope struct {
 			Data struct {
 				Items []struct {
-					RoomID uint64 `json:"room_id,string"`
+					RoomID uint64 `json:"room_id"`
 				} `json:"items"`
 				NextCursor string `json:"next_cursor"`
 				HasMore    bool   `json:"has_more"`

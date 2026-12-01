@@ -96,6 +96,7 @@ func runSuite(args []string) (any, error) {
 	base := strings.TrimRight(*baseURL, "/")
 
 	if !*skipWarmup {
+		fmt.Fprintln(os.Stderr, "[suite] running warmup...")
 		if enabled["replay"] {
 			_, _ = runReplay([]string{"--base-url", base, "--manifest", *manifestPath, "--case", "both", "--requests", "50", "--concurrency", "10", "--warmup", "0"})
 		}
@@ -120,8 +121,10 @@ func runSuite(args []string) (any, error) {
 		roundStart := time.Now()
 		rr := suiteRoundReport{Round: r}
 		var errs []string
+		fmt.Fprintf(os.Stderr, "[suite] round %d/%d started\n", r, *rounds)
 
 		if enabled["reliability"] {
+			fmt.Fprintf(os.Stderr, "[suite] round %d/%d -> reliability...\n", r, *rounds)
 			res, err := runReliability([]string{
 				"--base-url", base, "--ws-url", *wsURL, "--diag-url", *diagURL,
 				"--manifest", *manifestPath, "--outage", outage.String(),
@@ -132,6 +135,7 @@ func runSuite(args []string) (any, error) {
 			}
 		}
 		if enabled["replay"] {
+			fmt.Fprintf(os.Stderr, "[suite] round %d/%d -> replay...\n", r, *rounds)
 			res, err := runReplay([]string{
 				"--base-url", base, "--manifest", *manifestPath, "--case", "both",
 				"--concurrencies", *replayConcs, "--requests", fmt.Sprint(*replayReqs), "--warmup", "20",
@@ -142,6 +146,7 @@ func runSuite(args []string) (any, error) {
 			}
 		}
 		if enabled["feed"] {
+			fmt.Fprintf(os.Stderr, "[suite] round %d/%d -> feed...\n", r, *rounds)
 			feedArgs := []string{
 				"--base-url", base, "--manifest", *manifestPath, "--kind", "all",
 				"--load-requests", fmt.Sprint(*feedReqs), "--concurrency", fmt.Sprint(*feedConc),
@@ -156,6 +161,7 @@ func runSuite(args []string) (any, error) {
 			}
 		}
 		if enabled["review"] {
+			fmt.Fprintf(os.Stderr, "[suite] round %d/%d -> review...\n", r, *rounds)
 			revArgs := []string{
 				"--base-url", base, "--manifest", *manifestPath,
 				"--stale-rounds", fmt.Sprint(*reviewRounds), "--concurrent-rounds", fmt.Sprint(*reviewRounds),
@@ -171,6 +177,7 @@ func runSuite(args []string) (any, error) {
 			}
 		}
 		if enabled["community"] {
+			fmt.Fprintf(os.Stderr, "[suite] round %d/%d -> community...\n", r, *rounds)
 			res, err := runCommunity([]string{
 				"--base-url", base, "--manifest", *manifestPath, "--http",
 				"--concurrency", fmt.Sprint(*communityConc), "--rw-requests", fmt.Sprint(*communityReqs),
