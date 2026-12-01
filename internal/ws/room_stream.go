@@ -10,7 +10,6 @@ import (
 // this same object; only its cursor is connection-local.
 type streamBatch struct {
 	group     *wireGroup
-	items     []encodedDanma
 	first     uint64
 	last      uint64
 	count     int
@@ -19,7 +18,7 @@ type streamBatch struct {
 }
 
 type streamRead struct {
-	batches     []*streamBatch
+	batch       *streamBatch
 	next        uint64
 	overwritten bool
 	latestLost  uint64
@@ -188,7 +187,7 @@ func (s *roomStream) flushLocked() {
 		return
 	}
 	batch := &streamBatch{
-		group: group, items: items, first: items[0].seq, last: items[len(items)-1].seq,
+		group: group, first: items[0].seq, last: items[len(items)-1].seq,
 		count: len(items), bytes: group.frame.bytes, createdAt: s.pendingAt,
 	}
 	s.pending = s.pending[:0]
@@ -229,7 +228,7 @@ func (s *roomStream) evictLocked() {
 	s.evictedLast = old.last
 }
 
-func (s *roomStream) readRange(position uint64, coalesce bool, maxMessages, maxBytes int) streamRead {
+func (s *roomStream) read(position uint64) streamRead {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	oldest := s.next - uint64(s.size)
@@ -243,33 +242,9 @@ func (s *roomStream) readRange(position uint64, coalesce bool, maxMessages, maxB
 	if position >= s.next || s.size == 0 {
 		return result
 	}
-	firstIndex := (s.head + int(position-oldest)) % len(s.ring)
-	first := s.ring[firstIndex]
-	if !coalesce || position+1 >= s.next {
-		result.batches = []*streamBatch{first}
-		result.next = position + 1
-		return result
-	}
-
-	batches := make([]*streamBatch, 0, 4)
-	batches = append(batches, first)
-	totalMessages := first.count
-	totalBytes := first.bytes
-	nextPos := position + 1
-	for nextPos < s.next {
-		idx := (s.head + int(nextPos-oldest)) % len(s.ring)
-		candidate := s.ring[idx]
-		if (maxMessages > 0 && totalMessages+candidate.count > maxMessages) ||
-			(maxBytes > 0 && totalBytes+candidate.bytes > maxBytes) {
-			break
-		}
-		batches = append(batches, candidate)
-		totalMessages += candidate.count
-		totalBytes += candidate.bytes
-		nextPos++
-	}
-	result.batches = batches
-	result.next = nextPos
+	index := (s.head + int(position-oldest)) % len(s.ring)
+	result.batch = s.ring[index]
+	result.next = position + 1
 	return result
 }
 

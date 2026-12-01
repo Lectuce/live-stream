@@ -28,7 +28,8 @@ stream_list:
 danmaku:
   delivery:
     batching: true
-    compression: true
+    # 大批次(>1KB)在 8000 连接下启用 permessage-deflate 会触发全连接解压缓冲与 CPU 飙升；先关闭以验证纯扇出吞吐。
+    compression: false
     fair_scheduling: true
     # 共享 writer 在阻塞式 gorilla/websocket 写模型下会形成新的全局排队点，永久关闭。
     shared_writers: false

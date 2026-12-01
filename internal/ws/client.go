@@ -748,9 +748,9 @@ func (c *Client) writeData(frame outboundFrame) bool {
 	return true
 }
 
-// writeStreamData reads all unread room batches within one frame budget,
-// coalesces them when a batch-capable connection is behind, and advances only
-// this connection's cursor.
+// writeStreamData writes one shared immutable room batch and advances only
+// this connection's cursor. Sharing one PreparedMessage across the room avoids
+// per-connection JSON encoding and compression allocations.
 func (c *Client) writeStreamData() (wrote, alive bool) {
 	if !c.streamAttached.Load() {
 		return false, true
@@ -759,7 +759,7 @@ func (c *Client) writeStreamData() (wrote, alive bool) {
 	if stream == nil {
 		return false, true
 	}
-	read := stream.readRange(c.streamNext, c.batchCapable, c.hub.delivery.MaxMessages, c.hub.delivery.MaxBytes)
+	read := stream.read(c.streamNext)
 	if read.overwritten {
 		after := max(c.lastWrittenSeq.Load(), c.streamFloorSeq)
 		if read.latestLost > after {
@@ -767,48 +767,23 @@ func (c *Client) writeStreamData() (wrote, alive bool) {
 		}
 		c.streamNext = read.next
 	}
-	if len(read.batches) == 0 {
+	if read.batch == nil {
 		return false, true
 	}
 
-	oldestAt := read.batches[0].createdAt
-	var frames []wireFrame
-	var lastSeq uint64
-	var deliveredCount int
-	if len(read.batches) == 1 {
-		batch := read.batches[0]
-		lastSeq = batch.last
-		deliveredCount = batch.count
-		frames = []wireFrame{batch.group.frame}
-		if !c.batchCapable && batch.group.singles != nil {
-			var err error
-			frames, err = batch.group.singles()
-			if err != nil {
-				return false, false
-			}
-		}
-	} else {
-		totalItems := 0
-		for _, batch := range read.batches {
-			totalItems += len(batch.items)
-		}
-		merged := make([]encodedDanma, 0, totalItems)
-		for _, batch := range read.batches {
-			merged = append(merged, batch.items...)
-		}
-		group, err := makeWireGroup(c.RoomID, merged)
+	batch := read.batch
+	wait := time.Since(batch.createdAt)
+	c.hub.metrics.clientQueueWaitDuration.observe(wait)
+	if wait > time.Duration(c.hub.delivery.QueueAgeMS)*time.Millisecond {
+		c.hub.metrics.lateMessages.Add(uint64(batch.count))
+	}
+	frames := []wireFrame{batch.group.frame}
+	if !c.batchCapable && batch.group.singles != nil {
+		var err error
+		frames, err = batch.group.singles()
 		if err != nil {
 			return false, false
 		}
-		lastSeq = read.batches[len(read.batches)-1].last
-		deliveredCount = len(merged)
-		frames = []wireFrame{group.frame}
-	}
-
-	wait := time.Since(oldestAt)
-	c.hub.metrics.clientQueueWaitDuration.observe(wait)
-	if wait > time.Duration(c.hub.delivery.QueueAgeMS)*time.Millisecond {
-		c.hub.metrics.lateMessages.Add(uint64(deliveredCount))
 	}
 	for i := range frames {
 		frame := &frames[i]
@@ -826,10 +801,10 @@ func (c *Client) writeStreamData() (wrote, alive bool) {
 		c.conn.EnableWriteCompression(false)
 	}
 	c.streamNext = read.next
-	if lastSeq > 0 {
-		c.lastWrittenSeq.Store(lastSeq)
+	if batch.last > 0 {
+		c.lastWrittenSeq.Store(batch.last)
 	}
-	c.hub.metrics.deliveryEnqueuedTotal.Add(uint64(deliveredCount))
+	c.hub.metrics.deliveryEnqueuedTotal.Add(uint64(batch.count))
 	return true, true
 }
 

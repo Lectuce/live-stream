@@ -67,10 +67,11 @@ func TestRoomStreamCoalescesUnreadRangeAndTracksJoinFloor(t *testing.T) {
 		s.append(encodedDanma{raw: raw, seq: seq}, now)
 	}
 
-	// Simulate two unread batches (seq 1..2 and 3..4) ready for a batch-capable reader.
-	read := s.readRange(1, true, 8, h.delivery.MaxBytes)
-	if read.overwritten || len(read.batches) != 2 || read.next != 3 {
-		t.Fatalf("unexpected coalesced range read: %+v", read)
+	// Two unread batches (seq 1..2 and 3..4) are read sequentially with shared frames.
+	firstRead := s.read(1)
+	secondRead := s.read(firstRead.next)
+	if firstRead.overwritten || firstRead.batch == nil || firstRead.batch.last != 2 || secondRead.batch == nil || secondRead.batch.last != 4 || secondRead.next != 3 {
+		t.Fatalf("unexpected sequential stream reads: first=%+v second=%+v", firstRead, secondRead)
 	}
 
 	// Join after seq 4 is stored, then overwrite the ring before this client reads.
@@ -85,7 +86,7 @@ func TestRoomStreamCoalescesUnreadRangeAndTracksJoinFloor(t *testing.T) {
 		s.append(encodedDanma{raw: raw, seq: seq}, now)
 	}
 
-	readAfterOverwrite := s.readRange(c.streamNext, true, 8, h.delivery.MaxBytes)
+	readAfterOverwrite := s.read(c.streamNext)
 	if !readAfterOverwrite.overwritten {
 		t.Fatal("expected overwrite notice when ring wrapped past join cursor")
 	}
