@@ -38,6 +38,16 @@ func deliverySettings() model.DeliveryConfig {
 	d.WriteTimeoutMS = positive(d.WriteTimeoutMS, 1000, 10000)
 	d.SubscriberQueueCapacity = positive(d.SubscriberQueueCapacity, 1024, 16384)
 	d.SubscriberQueueBytes = positive(d.SubscriberQueueBytes, 16<<20, 256<<20)
+	d.RoomStreamBatches = positive(d.RoomStreamBatches, 1024, 16384)
+	d.RoomStreamBytes = positive(d.RoomStreamBytes, 16<<20, 256<<20)
+	d.StreamMinWindowMS = positive(d.StreamMinWindowMS, 20, 200)
+	d.StreamMaxWindowMS = positive(d.StreamMaxWindowMS, 200, 1000)
+	if d.StreamMaxWindowMS < d.StreamMinWindowMS {
+		d.StreamMaxWindowMS = d.StreamMinWindowMS
+	}
+	// This code path is deliberately retired. Keep the fields only so older
+	// configuration files continue to decode without changing wire behavior.
+	d.SharedWriters = false
 	return d
 }
 

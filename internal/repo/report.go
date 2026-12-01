@@ -3,7 +3,9 @@ package repo
 import (
 	"context"
 	"fmt"
+	"log"
 	"strconv"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -144,7 +146,11 @@ func ListReports(ctx context.Context, status, kind string, before uint64, limit 
 }
 
 func ResolveReport(ctx context.Context, id, actor, version uint64, action, reason string) error {
-	return dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var danmaRoomID uint64
+	var danmaMessageID string
+	var danmaHiddenAt *time.Time
+	var syncDanmaModeration bool
+	err := dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var report model.Report
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&report, id).Error; err != nil {
 			return err
@@ -161,8 +167,21 @@ func ResolveReport(ctx context.Context, id, actor, version uint64, action, reaso
 			if target.Version != version {
 				return ErrCommentConflict
 			}
-			if err := moderateReportTarget(tx, &report, actor, version, action == "hidden", reason); err != nil {
+			var hiddenAt *time.Time
+			if report.TargetType == "danmaku" && action == "hidden" {
+				now := time.Now().UTC()
+				hiddenAt = &now
+			}
+			if err := moderateReportTarget(tx, &report, actor, version, action == "hidden", reason, hiddenAt); err != nil {
 				return err
+			}
+			if report.TargetType == "danmaku" {
+				if parsedRoomID, parseErr := strconv.ParseUint(strings.TrimPrefix(target.URL, "/rooms/"), 10, 64); parseErr == nil && parsedRoomID > 0 {
+					danmaRoomID = parsedRoomID
+					danmaMessageID = report.TargetID
+					danmaHiddenAt = hiddenAt
+					syncDanmaModeration = true
+				}
 			}
 		} else if report.Status != "pending" {
 			if report.Status == status && report.Resolution == reason && report.ResolvedBy == actor {
@@ -175,9 +194,18 @@ func ResolveReport(ctx context.Context, id, actor, version uint64, action, reaso
 		}
 		return tx.Model(&report).Updates(map[string]any{"status": status, "resolution": reason, "resolved_by": actor, "resolved_at": time.Now().UTC()}).Error
 	})
+	if err != nil {
+		return err
+	}
+	if syncDanmaModeration {
+		if syncErr := dao.SyncRecentDanmaHiddenState(ctx, danmaRoomID, danmaMessageID, danmaHiddenAt, 24*time.Hour); syncErr != nil {
+			log.Printf("sync hidden danmaku marker failed room_id=%d message_id=%s: %v", danmaRoomID, danmaMessageID, syncErr)
+		}
+	}
+	return nil
 }
 
-func moderateReportTarget(tx *gorm.DB, r *model.Report, actor, version uint64, hide bool, reason string) error {
+func moderateReportTarget(tx *gorm.DB, r *model.Report, actor, version uint64, hide bool, reason string, danmaHiddenAt *time.Time) error {
 	id, _ := strconv.ParseUint(r.TargetID, 10, 64)
 	switch r.TargetType {
 	case "video":
@@ -221,8 +249,12 @@ func moderateReportTarget(tx *gorm.DB, r *model.Report, actor, version uint64, h
 	case "danmaku":
 		var hidden *time.Time
 		if hide {
-			now := time.Now().UTC()
-			hidden = &now
+			if danmaHiddenAt != nil {
+				hidden = danmaHiddenAt
+			} else {
+				now := time.Now().UTC()
+				hidden = &now
+			}
 		}
 		return tx.Model(&model.Danma{}).Where("message_id = ?", r.TargetID).Updates(map[string]any{"hidden_at": hidden, "moderation_version": gorm.Expr("moderation_version + 1")}).Error
 	case "video_danmaku":

@@ -3,6 +3,7 @@ package dao
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"live-stream/internal/model"
 	"strconv"
@@ -11,9 +12,12 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const recentDanmaKeyPrefix = "room:recent:"
+const (
+	recentDanmaKeyPrefix = "room:recent:"
+	hiddenDanmaKeyPrefix = "room:hidden:"
+)
 
-var cacheAndPublishRecentDanmaScript = redis.NewScript(`
+const cacheAndPublishRecentDanmaLua = `
 local max_items = tonumber(ARGV[3])
 local added = 1
 if max_items > 0 then
@@ -29,10 +33,27 @@ if tonumber(ARGV[6]) > 0 and added == 1 then
   redis.call('EXPIRE', KEYS[2], tonumber(ARGV[6]))
 end
 return redis.call('PUBLISH', ARGV[5], ARGV[2])
-`)
+`
+
+var cacheAndPublishRecentDanmaScript = redis.NewScript(cacheAndPublishRecentDanmaLua)
 
 func recentDanmaKey(roomID uint64) string {
 	return recentDanmaKeyPrefix + strconv.FormatUint(roomID, 10)
+}
+
+func hiddenDanmaKey(roomID uint64) string {
+	return hiddenDanmaKeyPrefix + strconv.FormatUint(roomID, 10)
+}
+
+func prepareRecentDanmaPayload(message model.Message, maxItems int) (string, error) {
+	if maxItems > 0 && message.RoomSeq == 0 {
+		return "", fmt.Errorf("cache recent danmaku without room_seq")
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return "", fmt.Errorf("marshal recent danmaku: %w", err)
+	}
+	return string(payload), nil
 }
 
 // CacheAndPublishRecentDanma 在发布前以原子方式保存最新的可恢复事件。
@@ -48,12 +69,9 @@ func CacheAndPublishRecentDanma(
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
-	payload, err := json.Marshal(message)
+	payload, err := prepareRecentDanmaPayload(message, maxItems)
 	if err != nil {
-		return fmt.Errorf("marshal recent danmaku: %w", err)
-	}
-	if maxItems > 0 && message.RoomSeq == 0 {
-		return fmt.Errorf("cache recent danmaku without room_seq")
+		return err
 	}
 	return cacheAndPublishRecentDanmaScript.Run(
 		ctx,
@@ -63,12 +81,138 @@ func CacheAndPublishRecentDanma(
 			hotMetricMinuteKey("danmas", message.RoomID, time.Now().Unix()/60),
 		},
 		message.RoomSeq,
-		string(payload),
+		payload,
 		maxItems,
 		int64(ttl/time.Second),
 		channel,
 		int64(hotMetricTTL/time.Second),
 	).Err()
+}
+
+// CacheAndPublishRecentDanmas batches multiple ordered danmaku cache/publish Lua
+// calls into one Redis pipeline round-trip. It returns the contiguous prefix count
+// of commands that succeeded so callers can retry only the unconfirmed tail.
+func CacheAndPublishRecentDanmas(
+	ctx context.Context,
+	channel string,
+	messages []model.Message,
+	maxItems int,
+	ttl time.Duration,
+	hotMetricTTL time.Duration,
+) (int, error) {
+	if len(messages) == 0 {
+		return 0, nil
+	}
+	if SC == nil || SC.Redis == nil {
+		return 0, errors.New("redis client unavailable")
+	}
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	payloads := make([]string, len(messages))
+	for i, message := range messages {
+		payload, err := prepareRecentDanmaPayload(message, maxItems)
+		if err != nil {
+			return 0, err
+		}
+		payloads[i] = payload
+	}
+
+	minute := time.Now().Unix() / 60
+	ttlSeconds := int64(ttl / time.Second)
+	hotTTLSeconds := int64(hotMetricTTL / time.Second)
+	cmds := make([]*redis.Cmd, len(messages))
+	_, pipeErr := SC.Redis.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		for i, message := range messages {
+			cmds[i] = pipe.Eval(
+				ctx,
+				cacheAndPublishRecentDanmaLua,
+				[]string{
+					recentDanmaKey(message.RoomID),
+					hotMetricMinuteKey("danmas", message.RoomID, minute),
+				},
+				message.RoomSeq,
+				payloads[i],
+				maxItems,
+				ttlSeconds,
+				channel,
+				hotTTLSeconds,
+			)
+		}
+		return nil
+	})
+	for i, cmd := range cmds {
+		if err := cmd.Err(); err != nil {
+			return i, err
+		}
+	}
+	if pipeErr != nil {
+		return 0, pipeErr
+	}
+	return len(messages), nil
+}
+
+// SyncRecentDanmaHiddenState mirrors danmaku moderation state in Redis so cached
+// replay requests can redact hidden items without touching MySQL.
+func SyncRecentDanmaHiddenState(
+	ctx context.Context,
+	roomID uint64,
+	messageID string,
+	hiddenAt *time.Time,
+	ttl time.Duration,
+) error {
+	if SC == nil || SC.Redis == nil || roomID == 0 || messageID == "" {
+		return nil
+	}
+	key := hiddenDanmaKey(roomID)
+	if hiddenAt == nil {
+		return SC.Redis.HDel(ctx, key, messageID).Err()
+	}
+	if ttl < 24*time.Hour {
+		ttl = 24 * time.Hour
+	}
+	_, err := SC.Redis.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.HSet(ctx, key, messageID, hiddenAt.UTC().UnixNano())
+		pipe.Expire(ctx, key, ttl)
+		return nil
+	})
+	return err
+}
+
+// RedactCachedHiddenDanmas redacts cached replay items using the Redis hidden
+// marker hash without querying MySQL.
+func RedactCachedHiddenDanmas(ctx context.Context, roomID uint64, items []model.Danma) error {
+	if len(items) == 0 {
+		return nil
+	}
+	if SC == nil || SC.Redis == nil {
+		return errors.New("redis client unavailable")
+	}
+	fields := make([]string, len(items))
+	for i := range items {
+		fields[i] = items[i].MessageID
+	}
+	values, err := SC.Redis.HMGet(ctx, hiddenDanmaKey(roomID), fields...).Result()
+	if err != nil {
+		return err
+	}
+	for i, raw := range values {
+		if raw == nil {
+			continue
+		}
+		text, ok := raw.(string)
+		if !ok || text == "" {
+			continue
+		}
+		nanos, parseErr := strconv.ParseInt(text, 10, 64)
+		if parseErr != nil {
+			continue
+		}
+		hiddenAt := time.Unix(0, nanos).UTC()
+		items[i].Content = "该弹幕已被隐藏"
+		items[i].HiddenAt = &hiddenAt
+	}
+	return nil
 }
 
 // SelectRecentDanmasAfterSeq 在请求的游标早于 Redis 保留窗口时返回

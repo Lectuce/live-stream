@@ -24,6 +24,7 @@ type Room struct {
 	onlineUsers     map[uint64]uint64 // 房间内的用户在线计数（同账号多端累加）
 	likeCount       int64
 	policy          roomAdaptiveState
+	stream          *roomStream
 	mu              sync.RWMutex // 读房间级读写锁，仅保护本房间数据
 }
 
@@ -164,6 +165,10 @@ func (h *Hub) receiveDanma(msg Message, batcher *roomBatcher) {
 	}
 	h.metrics.broadcastMessagesTotal.Add(1)
 	item := encodedDanma{raw: raw, seq: msg.RoomSeq}
+	if room.stream != nil && msg.Type == model.MsgTypeDanma {
+		room.stream.append(item, startedAt)
+		return
+	}
 	if batcher != nil && msg.Type == model.MsgTypeDanma {
 		batcher.add(room, msg.RoomID, item, startedAt)
 		return
@@ -254,9 +259,14 @@ func (h *Hub) Run() {
 	if !h.delivery.Batching {
 		start(h.adaptiveWorker)
 	}
-	for _, queue := range h.broadcastQueues {
-		q := queue
-		start(func() { h.broadcastWorker(q) })
+	// Ordinary danmaku bypass these workers when room streams are enabled.
+	// Keep the legacy workers only for configurations that explicitly disable
+	// the room stream (mainly compatibility tests and rollback).
+	if !h.delivery.RoomStreamEnabled {
+		for _, queue := range h.broadcastQueues {
+			q := queue
+			start(func() { h.broadcastWorker(q) })
+		}
 	}
 	start(h.presenceWorker)
 	start(h.metricsWorker)
@@ -282,6 +292,7 @@ func (h *Hub) handleRegister(client *Client) {
 	h.mu.Lock()
 	if h.ctx.Err() != nil {
 		h.mu.Unlock()
+		client.attachStream(nil)
 		client.closeConnection()
 		client.closeSend()
 		return
@@ -297,6 +308,9 @@ func (h *Hub) handleRegister(client *Client) {
 		}
 		for shard := range room.shards {
 			room.shards[shard] = make(map[*Client]bool)
+		}
+		if h.delivery.RoomStreamEnabled {
+			room.stream = newRoomStream(h, client.RoomID)
 		}
 		h.rooms[client.RoomID] = room
 	}
@@ -320,7 +334,10 @@ func (h *Hub) handleRegister(client *Client) {
 			}
 		}
 	}
+	clientCount := len(room.clients)
 	room.mu.Unlock()
+	room.stream.setClients(clientCount)
+	client.attachStream(room.stream)
 	h.mu.Unlock()
 	if currentPolicy != nil {
 		h.enqueueDeliveryPolicy(client, *currentPolicy)
@@ -354,12 +371,18 @@ func (h *Hub) handleUnregister(client *Client) {
 		delete(room.onlineUsers, client.UserID)
 	}
 	clientCount := len(room.clients)
+	room.stream.setClients(clientCount)
 	client.closeSend()
+	var closedStream *roomStream
 	if clientCount == 0 {
 		delete(h.rooms, client.RoomID)
+		closedStream = room.stream
 	}
 	room.mu.Unlock()
 	h.mu.Unlock()
+	if closedStream != nil {
+		closedStream.close()
+	}
 	h.markPresenceDirty(client.RoomID)
 }
 

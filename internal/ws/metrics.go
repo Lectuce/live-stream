@@ -308,6 +308,7 @@ func (h *Hub) queueSnapshot() (depth, bytes, messages, v2 int64) {
 
 	for _, room := range rooms {
 		room.mu.RLock()
+		stream := room.stream
 		for client := range room.clients {
 			bytes += client.queuedBytes.Load()
 			messages += client.queuedMessages.Load()
@@ -317,6 +318,11 @@ func (h *Hub) queueSnapshot() (depth, bytes, messages, v2 int64) {
 			depth += int64(len(client.send) + len(client.control) + len(client.state))
 		}
 		room.mu.RUnlock()
+		if stream != nil {
+			pendingMessages, pendingBytes := stream.pendingStats()
+			messages += pendingMessages
+			bytes += pendingBytes
+		}
 	}
 	return depth, bytes, messages, v2
 }

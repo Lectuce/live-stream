@@ -200,7 +200,7 @@ func (h *Hub) evaluatePolicies(now time.Time) {
 		policy := deliveryPolicySnapshot{roomID: id, hot: s.hot, sourceQPS: s.sourceQPS, fanoutQPS: s.fanoutQPS, sampleStride: s.sampleStride, latestSeq: s.latestSeq, replayAfter: s.replayAfter}
 		r.mu.Unlock()
 		if old != policy.sampleStride {
-			if h.delivery.Batching {
+			if h.delivery.Batching && r.stream == nil {
 				// The subscriber flushes pending batches before evaluating the policy.
 				// Queue this transition in the same shard and connection FIFO as its data.
 				frame, err := prepareMessage(deliveryPolicyMessage(policy))

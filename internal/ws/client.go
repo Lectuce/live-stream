@@ -134,6 +134,12 @@ type Client struct {
 	writerReadyAt   time.Time // handed off to the worker through writerReady
 	nextPingAt      atomic.Int64
 	writerDataBurst int
+	stream          atomic.Pointer[roomStream]
+	streamAttached  atomic.Bool
+	streamReady     chan struct{}
+	streamReadyOnce sync.Once
+	streamNext      uint64 // accessed only by this connection's writePump
+	streamFloorSeq  uint64
 }
 
 func NewClient(
@@ -162,12 +168,35 @@ func NewClient(
 		send:             make(chan outboundFrame, clientQueueSize+controlQueueSize),
 		control:          make(chan *websocket.PreparedMessage, controlQueueSize),
 		state:            make(chan *websocket.PreparedMessage, 1),
+		streamReady:      make(chan struct{}),
 	}
 	if !hub.sharedWriters {
 		client.gapWake = make(chan struct{}, 1)
 	}
 	client.nextPingAt.Store(time.Now().Add(initialPingDelay(connectionID)).UnixNano())
 	return client
+}
+
+func (c *Client) attachStream(stream *roomStream) {
+	c.streamReadyOnce.Do(func() {
+		if stream != nil {
+			c.stream.Store(stream)
+			c.streamNext, c.streamFloorSeq = stream.join()
+		}
+		c.streamAttached.Store(true)
+		close(c.streamReady)
+	})
+}
+
+func (c *Client) streamSignal() <-chan struct{} {
+	if !c.streamAttached.Load() {
+		return c.streamReady
+	}
+	stream := c.stream.Load()
+	if stream == nil {
+		return nil
+	}
+	return stream.signal(c.streamNext)
 }
 
 func (c *Client) trySendData(
@@ -719,6 +748,91 @@ func (c *Client) writeData(frame outboundFrame) bool {
 	return true
 }
 
+// writeStreamData reads all unread room batches within one frame budget,
+// coalesces them when a batch-capable connection is behind, and advances only
+// this connection's cursor.
+func (c *Client) writeStreamData() (wrote, alive bool) {
+	if !c.streamAttached.Load() {
+		return false, true
+	}
+	stream := c.stream.Load()
+	if stream == nil {
+		return false, true
+	}
+	read := stream.readRange(c.streamNext, c.batchCapable, c.hub.delivery.MaxMessages, c.hub.delivery.MaxBytes)
+	if read.overwritten {
+		after := max(c.lastWrittenSeq.Load(), c.streamFloorSeq)
+		if read.latestLost > after {
+			c.rememberGap(after, read.latestLost)
+		}
+		c.streamNext = read.next
+	}
+	if len(read.batches) == 0 {
+		return false, true
+	}
+
+	oldestAt := read.batches[0].createdAt
+	var frames []wireFrame
+	var lastSeq uint64
+	var deliveredCount int
+	if len(read.batches) == 1 {
+		batch := read.batches[0]
+		lastSeq = batch.last
+		deliveredCount = batch.count
+		frames = []wireFrame{batch.group.frame}
+		if !c.batchCapable && batch.group.singles != nil {
+			var err error
+			frames, err = batch.group.singles()
+			if err != nil {
+				return false, false
+			}
+		}
+	} else {
+		totalItems := 0
+		for _, batch := range read.batches {
+			totalItems += len(batch.items)
+		}
+		merged := make([]encodedDanma, 0, totalItems)
+		for _, batch := range read.batches {
+			merged = append(merged, batch.items...)
+		}
+		group, err := makeWireGroup(c.RoomID, merged)
+		if err != nil {
+			return false, false
+		}
+		lastSeq = read.batches[len(read.batches)-1].last
+		deliveredCount = len(merged)
+		frames = []wireFrame{group.frame}
+	}
+
+	wait := time.Since(oldestAt)
+	c.hub.metrics.clientQueueWaitDuration.observe(wait)
+	if wait > time.Duration(c.hub.delivery.QueueAgeMS)*time.Millisecond {
+		c.hub.metrics.lateMessages.Add(uint64(deliveredCount))
+	}
+	for i := range frames {
+		frame := &frames[i]
+		if c.hub.delivery.Compression {
+			c.conn.EnableWriteCompression(frame.bytes >= c.hub.delivery.CompressBytes)
+		}
+		if !c.writePrepared(frame.message, true) {
+			if c.hub.delivery.Compression {
+				c.conn.EnableWriteCompression(false)
+			}
+			return false, false
+		}
+	}
+	if c.hub.delivery.Compression {
+		c.conn.EnableWriteCompression(false)
+	}
+	c.streamNext = read.next
+	if lastSeq > 0 {
+		c.lastWrittenSeq.Store(lastSeq)
+	}
+	c.hub.metrics.deliveryEnqueuedTotal.Add(uint64(deliveredCount))
+	return true, true
+}
+
 func (c *Client) writePump() {
 	defer func() { c.closeConnection(); c.signalUnregister() }()
 	heartbeat := time.NewTimer(initialPingDelay(c.connectionID))
@@ -790,6 +904,13 @@ func (c *Client) writePump() {
 			continue
 		default:
 		}
+		if wrote, alive := c.writeStreamData(); !alive {
+			return
+		} else if wrote {
+			dataBurst++
+			priorityBurst = 0
+			continue
+		}
 		if c.hub.delivery.FairScheduling && dataBurst < 8 {
 			select {
 			case frame, ok := <-data:
@@ -830,6 +951,7 @@ func (c *Client) writePump() {
 		case <-c.gapWake:
 		case <-c.hub.ctx.Done():
 			return
+		case <-c.streamSignal():
 		case <-heartbeat.C:
 			if !ping() {
 				return

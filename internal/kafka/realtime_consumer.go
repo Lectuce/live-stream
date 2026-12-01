@@ -20,9 +20,15 @@ const (
 	defaultRealtimeCommitBatch = 100
 	defaultRealtimeCommitWait  = 200 * time.Millisecond
 	defaultLikeIdempotencyTTL  = 24 * time.Hour
+	realtimeRedisBatchLimit    = 16
 )
 
 type pendingLikeEvent struct {
+	event   model.Message
+	message kafkago.Message
+}
+
+type pendingDanmaEvent struct {
 	event   model.Message
 	message kafkago.Message
 }
@@ -70,7 +76,7 @@ func StartRealtimeConsumer(ctx context.Context) error {
 		batchWait,
 	)
 
-	fetched := make(chan fetchResult)
+	fetched := make(chan fetchResult, realtimeRedisBatchLimit)
 	go func() {
 		defer close(fetched)
 		for {
@@ -94,6 +100,7 @@ func StartRealtimeConsumer(ctx context.Context) error {
 	pendingCommits := make([]kafkago.Message, 0, batchSize)
 	pendingLikes := make([]pendingLikeEvent, 0, batchSize)
 	dirtyLikeCounts := make(map[uint64]int64)
+	danmaBatch := make([]pendingDanmaEvent, 0, realtimeRedisBatchLimit)
 
 	flushCommits := func(commitCtx context.Context) error {
 		if len(pendingCommits) == 0 {
@@ -144,6 +151,71 @@ func StartRealtimeConsumer(ctx context.Context) error {
 		return flushCommits(flushCtx)
 	}
 
+	decodeResult := func(result fetchResult, consumeStarted time.Time) (model.Message, bool) {
+		realtimeMetrics.fetchedTotal.Add(1)
+		if !result.message.Time.IsZero() {
+			realtimeMetrics.messageAge.observe(time.Since(result.message.Time))
+		}
+		var event model.Message
+		if err := json.Unmarshal(result.message.Value, &event); err != nil {
+			log.Printf(
+				"invalid realtime kafka message, partition=%d offset=%d: %v",
+				result.message.Partition,
+				result.message.Offset,
+				err,
+			)
+			return event, false
+		}
+		enrichMessageFromKafka(&event, result.message)
+		if event.Type == model.MsgTypeDanma && diagnostics.ShouldTraceDanma(event.RoomID, event.MessageID) {
+			fields := map[string]any{"partition": result.message.Partition, "offset": result.message.Offset}
+			diagnostics.RecordDanmaStageFields(event.RoomID, event.MessageID, "fetched", result.fetchedAt, fields)
+			diagnostics.RecordDanmaStageFields(event.RoomID, event.MessageID, "consume_begin", consumeStarted, fields)
+		}
+		return event, true
+	}
+
+	flushDanmaBatch := func() error {
+		if len(danmaBatch) == 0 {
+			return nil
+		}
+		if err := publishDanmaBatchUntilSuccess(ctx, danmaBatch); err != nil {
+			return err
+		}
+		for _, item := range danmaBatch {
+			pendingCommits = append(pendingCommits, item.message)
+		}
+		danmaBatch = danmaBatch[:0]
+		if len(pendingCommits) >= batchSize {
+			if err := flushAll(ctx); err != nil {
+				return err
+			}
+			ticker.Reset(batchWait)
+		}
+		return nil
+	}
+
+	handleNonDanma := func(result fetchResult, event model.Message, valid bool) error {
+		if !valid {
+			pendingCommits = append(pendingCommits, result.message)
+		} else if event.Type == model.MsgTypeLike {
+			pendingLikes = append(pendingLikes, pendingLikeEvent{
+				event:   event,
+				message: result.message,
+			})
+			pendingCommits = append(pendingCommits, result.message)
+		} else {
+			pendingCommits = append(pendingCommits, result.message)
+		}
+		if len(pendingLikes) >= batchSize || len(pendingCommits) >= batchSize {
+			if err := flushAll(ctx); err != nil {
+				return err
+			}
+			ticker.Reset(batchWait)
+		}
+		return nil
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -169,72 +241,76 @@ func StartRealtimeConsumer(ctx context.Context) error {
 				}
 				continue
 			}
-			realtimeMetrics.fetchedTotal.Add(1)
-			if !result.message.Time.IsZero() {
-				realtimeMetrics.messageAge.observe(time.Since(result.message.Time))
-			}
 
-			var event model.Message
-			if err := json.Unmarshal(result.message.Value, &event); err != nil {
-				log.Printf(
-					"invalid realtime kafka message, partition=%d offset=%d: %v",
-					result.message.Partition,
-					result.message.Offset,
-					err,
-				)
-				pendingCommits = append(pendingCommits, result.message)
-				if len(pendingCommits) >= batchSize {
-					if err := flushAll(ctx); err != nil {
-						return err
-					}
-					ticker.Reset(batchWait)
-				}
-				continue
-			}
-			enrichMessageFromKafka(&event, result.message)
-			if event.Type == model.MsgTypeDanma {
-				if diagnostics.ShouldTraceDanma(event.RoomID, event.MessageID) {
-					fields := map[string]any{"partition": result.message.Partition, "offset": result.message.Offset}
-					diagnostics.RecordDanmaStageFields(event.RoomID, event.MessageID, "fetched", result.fetchedAt, fields)
-					diagnostics.RecordDanmaStageFields(event.RoomID, event.MessageID, "consume_begin", consumeStarted, fields)
-				}
-			}
-			if event.Type == model.MsgTypeLike {
-				pendingLikes = append(pendingLikes, pendingLikeEvent{
-					event:   event,
-					message: result.message,
-				})
-				pendingCommits = append(pendingCommits, result.message)
-				if len(pendingLikes) >= batchSize || len(pendingCommits) >= batchSize {
-					if err := flushAll(ctx); err != nil {
-						return err
-					}
-					ticker.Reset(batchWait)
-				}
-				continue
-			}
-			if event.Type != model.MsgTypeDanma {
-				pendingCommits = append(pendingCommits, result.message)
-				if len(pendingCommits) >= batchSize {
-					if err := flushAll(ctx); err != nil {
-						return err
-					}
-					ticker.Reset(batchWait)
-				}
-				continue
-			}
-			if err := publishDanmaRealtimeUntilSuccess(ctx, event); err != nil {
-				return err
-			}
-			pendingCommits = append(pendingCommits, result.message)
-			if len(pendingCommits) >= batchSize {
-				if err := flushAll(ctx); err != nil {
+			event, valid := decodeResult(result, consumeStarted)
+			if !valid || event.Type != model.MsgTypeDanma {
+				if err := handleNonDanma(result, event, valid); err != nil {
 					return err
 				}
-				ticker.Reset(batchWait)
+				continue
+			}
+
+			danmaBatch = append(danmaBatch[:0], pendingDanmaEvent{event: event, message: result.message})
+			var trailingResult fetchResult
+			var trailingEvent model.Message
+			var trailingValid, hasTrailing, channelClosed, canceled bool
+			danmaBatch, trailingResult, trailingEvent, trailingValid, hasTrailing, channelClosed, canceled = drainReadyDanmaBatch(
+				ctx, fetched, danmaBatch, realtimeRedisBatchLimit, decodeResult,
+			)
+
+			if err := flushDanmaBatch(); err != nil {
+				return err
+			}
+			if canceled {
+				return nil
+			}
+			if hasTrailing {
+				if err := handleNonDanma(trailingResult, trailingEvent, trailingValid); err != nil {
+					return err
+				}
+			}
+			if channelClosed {
+				return flushAll(ctx)
 			}
 		}
 	}
+}
+
+// drainReadyDanmaBatch collects already-buffered danmaku events up to limit
+// without waiting, preserving Kafka order across non-danmaku boundaries.
+func drainReadyDanmaBatch(
+	ctx context.Context,
+	fetched <-chan fetchResult,
+	danmaBatch []pendingDanmaEvent,
+	limit int,
+	decodeResult func(fetchResult, time.Time) (model.Message, bool),
+) (batch []pendingDanmaEvent, trailingResult fetchResult, trailingEvent model.Message, trailingValid, hasTrailing, channelClosed, canceled bool) {
+	for len(danmaBatch) < limit {
+		select {
+		case nextResult, nextOK := <-fetched:
+			if !nextOK {
+				return danmaBatch, trailingResult, trailingEvent, false, false, true, false
+			}
+			if nextResult.err != nil {
+				if ctx.Err() != nil {
+					return danmaBatch, trailingResult, trailingEvent, false, false, false, true
+				}
+				if !errors.Is(nextResult.err, context.Canceled) && !errors.Is(nextResult.err, context.DeadlineExceeded) {
+					log.Printf("read realtime kafka message err: %v", nextResult.err)
+				}
+				continue
+			}
+			nextEvent, nextValid := decodeResult(nextResult, time.Now())
+			if nextValid && nextEvent.Type == model.MsgTypeDanma {
+				danmaBatch = append(danmaBatch, pendingDanmaEvent{event: nextEvent, message: nextResult.message})
+				continue
+			}
+			return danmaBatch, nextResult, nextEvent, nextValid, true, false, false
+		default:
+			return danmaBatch, trailingResult, trailingEvent, false, false, false, false
+		}
+	}
+	return danmaBatch, trailingResult, trailingEvent, false, false, false, false
 }
 
 func likeBatchSettings() (batchSize int, batchWait time.Duration, idempotencyTTL time.Duration) {
@@ -387,6 +463,77 @@ func publishRealtimeUntilSuccess(ctx context.Context, payload string) error {
 		case <-time.After(delay):
 		}
 	}
+}
+
+func publishDanmaBatchUntilSuccess(ctx context.Context, batch []pendingDanmaEvent) error {
+	if len(batch) == 0 {
+		return nil
+	}
+	if len(batch) == 1 {
+		return publishDanmaRealtimeUntilSuccess(ctx, batch[0].event)
+	}
+	cfg := config.GlobalConfig.Danmaku.RecentCache
+	ttl := time.Duration(cfg.TTLSeconds) * time.Second
+	hotMetricTTL := time.Duration(0)
+	if config.GlobalConfig.Danmaku.HotRanking.Enabled {
+		hotMetricTTL = time.Duration(config.GlobalConfig.Danmaku.HotRanking.MetricBucketTTLSeconds) * time.Second
+		if hotMetricTTL <= 0 {
+			hotMetricTTL = 3 * time.Minute
+		}
+	}
+	messages := make([]model.Message, len(batch))
+	for i := range batch {
+		messages[i] = batch[i].event
+	}
+	startedAt := time.Now()
+	remaining := messages
+	for attempt := 1; len(remaining) > 0; attempt++ {
+		attemptStarted := time.Now()
+		for i := range remaining {
+			msg := remaining[i]
+			if diagnostics.ShouldTraceDanma(msg.RoomID, msg.MessageID) {
+				diagnostics.RecordDanmaStageFields(msg.RoomID, msg.MessageID, "redis_begin", attemptStarted, map[string]any{"attempt": attempt, "batch": len(remaining)})
+			}
+		}
+		published, err := dao.CacheAndPublishRecentDanmas(
+			ctx,
+			dao.DanmuChannel,
+			remaining,
+			cfg.Size,
+			ttl,
+			hotMetricTTL,
+		)
+		now := time.Now()
+		realtimeMetrics.redisAttempt.observe(now.Sub(attemptStarted))
+		for i := range remaining {
+			msg := remaining[i]
+			if diagnostics.ShouldTraceDanma(msg.RoomID, msg.MessageID) {
+				result := "ok"
+				if err != nil && i >= published {
+					result = fmt.Sprintf("error:%T", err)
+				}
+				diagnostics.RecordDanmaStageFields(msg.RoomID, msg.MessageID, "redis_end", now, map[string]any{"attempt": attempt, "result": result, "batch": len(remaining)})
+			}
+		}
+		if published > 0 {
+			realtimeMetrics.publishedTotal.Add(uint64(published))
+			remaining = remaining[published:]
+		}
+		if err == nil && len(remaining) == 0 {
+			realtimeMetrics.redisPublish.observe(time.Since(startedAt))
+			return nil
+		}
+		realtimeMetrics.redisFailures.Add(1)
+		if attempt == 1 || attempt%10 == 0 {
+			log.Printf("cache and publish realtime danmu batch failed, remaining=%d attempt=%d: %v", len(remaining), attempt, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return nil
 }
 
 func publishDanmaRealtimeUntilSuccess(ctx context.Context, message model.Message) error {

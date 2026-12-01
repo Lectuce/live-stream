@@ -30,7 +30,8 @@ danmaku:
     batching: true
     compression: true
     fair_scheduling: true
-    shared_writers: true
+    # 共享 writer 在阻塞式 gorilla/websocket 写模型下会形成新的全局排队点，永久关闭。
+    shared_writers: false
     writer_workers: 128
     writer_quantum: 4
     write_timeout_ms: 1000
@@ -44,6 +45,12 @@ danmaku:
     subscriber_decoupling: true
     subscriber_queue_capacity: 1024
     subscriber_queue_bytes: 16777216
+    # 普通弹幕只在房间环形缓冲保存一次；连接只保留自己的读取位置。
+    room_stream_enabled: true
+    room_stream_batches: 1024
+    room_stream_bytes: 16777216
+    stream_min_window_ms: 20
+    stream_max_window_ms: 200
   # 最近弹幕用于 WebSocket 出现缺口或重连后的快速补拉。超过该窗口时回源 MySQL。
   replay:
     max_inflight: 8
