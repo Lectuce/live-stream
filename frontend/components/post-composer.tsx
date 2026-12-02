@@ -13,8 +13,8 @@ import type { Post, PostImage } from '@/lib/types';
 export function PostComposer({ id }: { id: string }) {
   const { user, loading, apiBase } = useAuth();
   return <><AppHeader /><main className="mx-auto max-w-3xl px-4 py-8">
-    <Link href="/posts" className="text-sm text-white/50">← 我的图文</Link>
-    <div className="mt-6 mb-7"><p className="text-xs tracking-widest text-[#ff786c]">SHARE A MOMENT</p><h1 className="mt-2 text-3xl font-bold">{id ? '编辑图文' : '分享此刻'}</h1><p className="mt-3 text-sm text-white/45">用文字和图片，记录值得分享的事。</p></div>
+    <Link href="/posts" className="text-sm text-white/50">← 我的动态</Link>
+    <div className="mt-6 mb-7"><p className="text-xs tracking-widest text-[#ff786c]">SHARE A MOMENT</p><h1 className="mt-2 text-3xl font-bold">{id ? '编辑动态' : '分享此刻'}</h1><p className="mt-3 text-sm text-white/45">用文字和图片，记录值得分享的事。</p></div>
     {loading || !user ? <CreatorAccess loading={loading} /> : <Composer key={`${apiBase}:${user.user_id}:${id}`} base={apiBase} initialID={id} />}
   </main></>;
 }
@@ -63,7 +63,7 @@ function Composer({ base, initialID }: { base: string; initialID: string }) {
     finally { pending.current = false; if (!lifetime.current?.signal.aborted) setBusy(false); }
   }
   async function upload(files: File[]) {
-    if (files.length + images.length > 9) throw new Error('每条图文最多9张图片');
+    if (files.length + images.length > 9) throw new Error('每条动态最多9张图片');
     if (files.some((file) => file.size > 2 * 1024 * 1024)) throw new Error('每张图片不能超过2MiB');
     await draft();
     for (const file of files) {
@@ -74,9 +74,9 @@ function Composer({ base, initialID }: { base: string; initialID: string }) {
     setNotice('图片已上传，请保存草稿或发布。');
   }
 
-  if (loading) return <p className="py-12 text-white/50">正在加载图文…</p>;
+  if (loading) return <p className="py-12 text-white/50">正在加载动态…</p>;
   return <div className="creator-panel p-5 sm:p-7">
-    <div className="mb-5 flex items-center justify-between"><span className="rounded-md bg-white/5 px-2.5 py-1 text-xs text-white/50">{post?.status === 'hidden' ? '已被管理员隐藏' : post?.status === 'published' ? '编辑已发布图文' : '图文草稿'}</span><span className="text-xs text-white/35">文字 / 图片</span></div>
+    <div className="mb-5 flex items-center justify-between"><span className="rounded-md bg-white/5 px-2.5 py-1 text-xs text-white/50">{post?.status === 'hidden' ? '已被管理员隐藏' : post?.status === 'published' ? '编辑已发布动态' : '动态草稿'}</span><span className="text-xs text-white/35">文字 / 图片</span></div>
     <label htmlFor="post-content" className="mb-3 block text-sm font-medium">想分享什么？</label>
     <textarea id="post-content" value={content} disabled={busy || loadFailed} onChange={(event) => setContent(event.target.value)} maxLength={5000} rows={9} placeholder="写下你的想法、近况，或一段创作背后的故事…" className="creator-input w-full resize-y leading-7" />
     <p className="mt-2 text-right text-xs tabular-nums text-white/30">{content.length} / 5000</p>
@@ -85,9 +85,9 @@ function Composer({ base, initialID }: { base: string; initialID: string }) {
     {error && <div role="alert" className="mt-5 rounded-lg bg-red-400/10 p-3 text-sm text-red-300"><p>{error}</p>{post && <p className="mt-2 text-xs">如提示版本冲突，请先复制未保存的正文，再重新加载。</p>}<button className="mt-2 underline" onClick={() => window.location.reload()}>重新加载</button></div>}
     {notice && <output className="mt-5 block text-sm text-emerald-300">{notice}</output>}
     <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-white/8 pt-5">
-      <div>{post && <button type="button" disabled={busy || loadFailed} className="inline-flex items-center gap-1.5 text-xs text-white/40 hover:text-red-300" onClick={() => { if (window.confirm('确定删除这条图文？删除后将无法通过公开链接访问。')) void action(async () => { await api.deletePost(base, post.post_id); if (!lifetime.current?.signal.aborted) window.location.assign('/posts'); }); }}><Trash2 className="size-3.5" />删除图文</button>}</div>
+      <div>{post && <button type="button" disabled={busy || loadFailed} className="inline-flex items-center gap-1.5 text-xs text-white/40 hover:text-red-300" onClick={() => { if (window.confirm('确定删除这条动态？删除后将无法通过公开链接访问。')) void action(async () => { await api.deletePost(base, post.post_id); if (!lifetime.current?.signal.aborted) window.location.assign('/posts'); }); }}><Trash2 className="size-3.5" />删除动态</button>}</div>
       <div className="flex gap-3"><button type="button" disabled={busy || loadFailed} className="creator-secondary" onClick={() => void action(async () => { await save(); setNotice(post?.status === 'published' ? '修改已保存' : '草稿已保存'); })}>{busy && <LoaderCircle className="size-4 animate-spin" />}{post?.status === 'published' ? '保存修改' : '保存草稿'}</button>
-        {post?.status !== 'published' ? <button type="button" disabled={busy || loadFailed || post?.status === 'hidden' || (!content.trim() && !images.length)} className="creator-primary" onClick={() => void action(async () => { const saved = await save(); const { data } = await api.publishPost(base, saved.post_id, saved.version, lifetime.current?.signal); if (!lifetime.current?.signal.aborted) window.location.assign(`/posts/${data.post_id}`); })}><Send className="size-4" />发布图文</button> : <Link href={`/posts/${post.post_id}`} className="creator-primary">查看图文</Link>}
+        {post?.status !== 'published' ? <button type="button" disabled={busy || loadFailed || post?.status === 'hidden' || (!content.trim() && !images.length)} className="creator-primary" onClick={() => void action(async () => { const saved = await save(); const { data } = await api.publishPost(base, saved.post_id, saved.version, lifetime.current?.signal); if (!lifetime.current?.signal.aborted) window.location.assign(`/posts/${data.post_id}`); })}><Send className="size-4" />发布动态</button> : <Link href={`/posts/${post.post_id}`} className="creator-primary">查看动态</Link>}
       </div>
     </div>
   </div>;

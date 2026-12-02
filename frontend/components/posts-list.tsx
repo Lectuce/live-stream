@@ -29,8 +29,8 @@ function ListContent({ base, author }: { base: string; author: string }) {
   }, [base, author, cursor, retry]);
   return <div className="space-y-4">
     {items.map((post) => <PostCard key={post.post_id} post={post} mine={!author} />)}
-    {!busy && !error && !items.length && <p className="creator-panel p-10 text-center text-sm text-white/40">{author ? '还没有公开图文' : '还没有图文，发布你的第一条分享吧。'}</p>}
+    {!busy && !error && !items.length && <p className="creator-panel p-10 text-center text-sm text-white/40">{author ? '还没有公开动态' : '还没有动态，发布你的第一条分享吧。'}</p>}
     {error && <p role="alert" className="text-red-300">{error}</p>}
-    {busy ? <p className="text-sm text-white/40">正在加载…</p> : error ? <button className="creator-secondary" onClick={() => { setBusy(true); setRetry((v) => v + 1); }}>重试</button> : page?.has_more && <button className="creator-secondary" onClick={() => { setBusy(true); setCursor(page.next_cursor); }}>加载更多图文</button>}
+    {busy ? <p className="text-sm text-white/40">正在加载…</p> : error ? <button className="creator-secondary" onClick={() => { setBusy(true); setRetry((v) => v + 1); }}>重试</button> : page?.has_more && <button className="creator-secondary" onClick={() => { setBusy(true); setCursor(page.next_cursor); }}>加载更多动态</button>}
   </div>;
 }

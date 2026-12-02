@@ -20,7 +20,7 @@ import type { Page } from '@/lib/types';
 const kinds: Record<string, string> = {
   '': '全部类型',
   video: '视频',
-  post: '图文',
+  post: '动态',
   comment: '评论',
   danmaku: '直播弹幕',
   video_danmaku: '视频弹幕',
@@ -214,7 +214,7 @@ function Reports({ status, kind }: { status: string; kind: string }) {
         <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-xl">
           <DialogTitle>处理举报</DialogTitle>
           <DialogDescription>
-            操作会保留管理员、理由及时间。恢复视频后仍需重新审核和发布，图文会恢复为草稿。
+            操作会保留管理员、理由及时间。恢复视频后仍需重新审核和发布，动态会恢复为草稿。
           </DialogDescription>
           {selected && (
             <Decision

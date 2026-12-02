@@ -74,5 +74,5 @@ function Workspace({reports}:{reports:boolean}) {
 
 export function CommentAdmin({reports=false}:{reports?:boolean}) {
   const {user,loading,apiBase}=useAuth();
-  return <CreatorShell active={reports?'reports':'comments'}><h1 className="text-2xl font-bold">{reports?'评论举报':'评论审核'}</h1><p className="mt-3 text-sm text-white/45">{reports?'核查用户反馈，记录处理结果。':'审核视频与图文评论。隐藏根评论后，该讨论的回复也不再公开。'}</p>{loading||!user?<CreatorAccess loading={loading}/>:user.role!=='admin'?<p className="creator-panel mt-8 p-8">当前账号没有管理员权限。</p>:<Workspace key={`${apiBase}:${user.user_id}:${reports}`} reports={reports}/>}</CreatorShell>;
+  return <CreatorShell active={reports?'reports':'comments'}><h1 className="text-2xl font-bold">{reports?'评论举报':'评论审核'}</h1><p className="mt-3 text-sm text-white/45">{reports?'核查用户反馈，记录处理结果。':'审核视频与评论。隐藏根评论后，该讨论的回复也不再公开。'}</p>{loading||!user?<CreatorAccess loading={loading}/>:user.role!=='admin'?<p className="creator-panel mt-8 p-8">当前账号没有管理员权限。</p>:<Workspace key={`${apiBase}:${user.user_id}:${reports}`} reports={reports}/>}</CreatorShell>;
 }

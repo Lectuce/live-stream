@@ -19,7 +19,7 @@ export function CreatorShell({ active, children }: { active: 'studio' | 'upload'
             <div className="min-w-0"><p className="truncate text-sm font-semibold">{user?.user_name || '创作者工作台'}</p><p className="mt-1 text-[10px] tracking-[.14em] text-white/35">CREATOR STUDIO</p></div>
           </div>
           <nav aria-label="创作导航" className="flex flex-wrap gap-2 lg:flex-col">
-            <Link href="/posts" className="creator-nav"><FileVideo className="size-4" />图文管理</Link>
+            <Link href="/posts" className="creator-nav"><FileVideo className="size-4" />动态管理</Link>
             <Link href="/upload" aria-current={active === 'upload' ? 'page' : undefined} className={`creator-nav ${active === 'upload' ? 'creator-nav-active' : ''}`}><Upload className="size-4" />发布视频</Link>
             <Link href="/studio" aria-current={active === 'studio' ? 'page' : undefined} className={`creator-nav ${active === 'studio' ? 'creator-nav-active' : ''}`}><LayoutDashboard className="size-4" />稿件管理</Link>
             {user?.role === 'admin' && <Link href="/admin/videos" aria-current={active === 'review' ? 'page' : undefined} className={`creator-nav ${active === 'review' ? 'creator-nav-active' : ''}`}><FileVideo className="size-4" />视频审核</Link>}
@@ -27,7 +27,7 @@ export function CreatorShell({ active, children }: { active: 'studio' | 'upload'
             <Link href="/video" className="creator-nav hidden lg:flex"><FileVideo className="size-4" />视频广场<ArrowUpRight className="ml-auto size-3.5 text-white/30" /></Link>
           </nav>
           <div className="mt-12 hidden rounded-xl border border-white/8 bg-white/[.025] p-4 lg:block">
-            <Lightbulb className="mb-3 size-4 text-[#ff9b70]" /><p className="text-xs font-medium text-white/80">好内容，从分享开始</p><p className="mt-2 text-xs leading-6 text-white/40">记录灵感，分享热爱。让每一份创作都找到它的观众。</p>
+            <Lightbulb className="mb-3 size-4 text-[#ff9b70]" /><p className="text-xs font-medium text-white/80">分享好内容</p>
           </div>
         </div>
       </aside>

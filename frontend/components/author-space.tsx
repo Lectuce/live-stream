@@ -230,7 +230,6 @@ function SpaceContent({ base, userId, viewerId, profileVersion, authLoading, onA
                       <RotateCcw className="size-3" />恢复默认
                     </button>
                   )}
-                  <span className="text-[11px] text-white/35">JPEG / PNG，≤ 2MiB</span>
                 </div>
               )}
             </div>
@@ -296,7 +295,7 @@ function SpaceContent({ base, userId, viewerId, profileVersion, authLoading, onA
           </div>
         </section>
         {isOwner && <PersonalHub />}
-        <section className="mt-8"><h2 className="mb-5 border-b border-white/8 pb-4 font-semibold">图文投稿</h2><PostsList author={author.user_id} /></section>
+        <section className="mt-8"><h2 className="mb-5 border-b border-white/8 pb-4 font-semibold">发布动态</h2><PostsList author={author.user_id} /></section>
         <section className="mt-8">
           <div className="mb-5 flex items-center gap-2 border-b border-white/8 pb-4"><Film className="size-5 text-[#ff6b5e]" /><h2 className="font-semibold">视频投稿</h2><span className="ml-auto text-xs text-white/40">最新投稿在前</span></div>
           {page.items.length === 0 ? <div className="creator-panel py-16 text-center"><Film className="mx-auto mb-3 size-8 text-white/20" /><p className="text-white/50">还没有公开的视频</p></div>
@@ -315,8 +314,8 @@ function SpaceContent({ base, userId, viewerId, profileVersion, authLoading, onA
 
 const personalLinks: Array<{ href: string; title: string; description: string; icon: LucideIcon }> = [
   { href: '/studio', title: '投稿中心', description: '管理视频草稿、审核和发布状态', icon: LayoutDashboard },
-  { href: '/posts', title: '我的图文', description: '管理图文内容和草稿', icon: FileText },
-  { href: '/posts/new', title: '发布图文', description: '分享文字、图片和创作近况', icon: PenLine },
+  { href: '/posts', title: '我的动态', description: '管理动态内容和草稿', icon: FileText },
+  { href: '/posts/new', title: '发布动态', description: '分享文字、图片和创作近况', icon: PenLine },
   { href: '/dynamic', title: '关注动态', description: '查看关注作者的最新内容', icon: Sparkles },
   { href: '/live#studio', title: '直播中心', description: '创建房间并获取推流信息', icon: RadioTower },
   { href: '/me/favorites', title: '我的收藏', description: '回看收藏过的视频', icon: Bookmark },
@@ -327,7 +326,7 @@ const personalLinks: Array<{ href: string; title: string; description: string; i
 function PersonalHub() {
   return <section className="creator-panel mt-6 p-5 sm:p-7" aria-label="个人中心">
     <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/8 pb-5">
-      <div><p className="text-[10px] font-semibold tracking-[.18em] text-[#ff786c]">PERSONAL CENTER</p><h2 className="mt-2 text-xl font-bold">我的空间</h2><p className="mt-2 text-sm text-white/40">创作、互动和观看记录都可以从这里进入。</p></div>
+      <div><p className="text-[10px] font-semibold tracking-[.18em] text-[#ff786c]">PERSONAL CENTER</p><h2 className="mt-2 text-xl font-bold">我的空间</h2></div>
       <Link href="/upload" className="creator-primary"><Upload className="size-4" />发布视频</Link>
     </div>
     <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

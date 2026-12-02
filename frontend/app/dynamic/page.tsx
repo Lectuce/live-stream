@@ -15,7 +15,7 @@ import type { FollowingFeedItem, FollowingFeedPage } from '@/lib/types';
 export default function DynamicPage() {
   const { user, loading, apiBase } = useAuth();
   return <><AppHeader /><main className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 text-xs tracking-widest text-[#ff786c]">FOLLOWING</p><h1 className="text-3xl font-bold">关注动态</h1><p className="mt-3 text-sm text-white/45">你关注的人，最近分享了什么</p></div><div className="flex gap-2"><Link href="/posts" className="creator-secondary">我的图文</Link><Link href="/posts/new" className="creator-primary"><Plus className="size-4" />发图文</Link></div></div>
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 text-xs tracking-widest text-[#ff786c]">FOLLOWING</p><h1 className="text-3xl font-bold">关注动态</h1><p className="mt-3 text-sm text-white/45">你关注的人，最近分享了什么</p></div><div className="flex gap-2"><Link href="/posts" className="creator-secondary">我的动态</Link><Link href="/posts/new" className="creator-primary"><Plus className="size-4" />发动态</Link></div></div>
     {loading || !user ? <CreatorAccess loading={loading} /> : <Timeline key={`${apiBase}:${user.user_id}`} base={apiBase} />}
   </main></>;
 }
@@ -50,7 +50,7 @@ function Timeline({ base }: { base: string }) {
       {item.live && <Link href={`/rooms/${item.live.room_id}`} className="block rounded-xl border border-white/10 bg-white/5 p-5"><h2 className="font-semibold">{item.live.title}</h2><p className="mt-2 text-sm text-[#ff786c]">{item.live.status === 'live' ? '正在直播 · 进入直播间' : '本场直播已结束 · 查看房间'}</p></Link>}
       {item.post && <><PostBody post={item.post} compact /><Link href={`/posts/${item.post.post_id}`} className="mt-4 inline-block text-xs text-[#ff786c]">查看图文详情 →</Link></>}
     </article>)}</div>
-    {!busy && !error && items.length === 0 && <div className="creator-panel py-16 text-center"><Rss className="mx-auto mb-4 size-9 text-white/20" /><h2 className="font-semibold">还没有动态</h2><p className="mt-3 text-sm text-white/40">关注感兴趣的作者后，在这里查看他们的公开投稿。</p><Link href="/video" className="creator-secondary mt-6">去发现创作者</Link></div>}
+    {!busy && !error && items.length === 0 && <div className="creator-panel py-16 text-center"><Rss className="mx-auto mb-4 size-9 text-white/20" /><h2 className="font-semibold">还没有动态</h2><p className="mt-3 text-sm text-white/40">关注感兴趣的作者后，在这里查看他们的动态。</p><Link href="/video" className="creator-secondary mt-6">去发现创作者</Link></div>}
     {error && <p role="alert" className="mt-5 text-sm text-red-300">{error}</p>}
     <div className="mt-7 flex justify-center">{busy ? <p className="flex items-center gap-2 text-sm text-white/50"><LoaderCircle className="size-4 animate-spin" />正在加载…</p> : error ? <button className="creator-secondary" onClick={() => { setBusy(true); setRevision((value) => value + 1); }}>重试</button> : page?.has_more ? <button className="creator-secondary" onClick={() => { setBusy(true); setCursor(page.next_cursor); }}>加载更多</button> : items.length > 0 && <p className="text-xs text-white/30">暂时没有更多动态了</p>}</div>
   </>;

@@ -19,7 +19,7 @@ function requestID() {
 
 export function ContentComments({ targetType, targetID }: { targetType: CommentTargetType; targetID: string }) {
   const { apiBase, user, loading } = useAuth();
-  return <section className="mt-10 border-t border-white/10 pt-7" aria-label={targetType === 'video' ? '视频评论' : '图文评论'}>
+  return <section className="mt-10 border-t border-white/10 pt-7" aria-label={targetType === 'video' ? '视频评论' : '动态评论'}>
     <div className="mb-6 flex items-center gap-2"><MessageSquare className="size-5 text-[#ff786c]" /><h2 className="text-xl font-semibold">评论</h2></div>
     <CommentsContent key={`${apiBase}:${targetType}:${targetID}:${user?.user_id ?? 'guest'}:${loading}`} targetType={targetType} targetID={targetID} />
   </section>;

@@ -76,10 +76,10 @@ export function AppHeader() {
               </span>
               <span className="hidden xl:block">
                 <span className="block text-sm font-black tracking-[.16em]">
-                  LIVE NOW
+                  LIVENEX
                 </span>
                 <span className="text-[10px] tracking-[.18em] text-white/35">
-                  REALTIME STAGE
+                  STREAM VIDEO 
                 </span>
               </span>
             </Link>

@@ -29,7 +29,7 @@ function DetailContent({ base, id }: { base: string; id: string }) {
     return () => controller.abort();
   }, [base, id, retry]);
   return <main className="mx-auto max-w-3xl px-4 py-8"><Link href="/dynamic" className="text-sm text-white/50">← 返回动态</Link>
-    {error ? <div className="creator-panel mt-6 p-8"><p role="alert" className="text-red-300">{error}</p><button className="creator-secondary mt-4" onClick={() => setRetry((v) => v + 1)}>重新加载</button></div> : !post ? <p className="mt-8 text-white/50">正在加载图文…</p> : <>
+    {error ? <div className="creator-panel mt-6 p-8"><p role="alert" className="text-red-300">{error}</p><button className="creator-secondary mt-4" onClick={() => setRetry((v) => v + 1)}>重新加载</button></div> : !post ? <p className="mt-8 text-white/50">正在加载动态…</p> : <>
       <AuthorCard userId={post.owner_id} />
       <article className="creator-panel mt-6 p-5 sm:p-8"><div className="mb-6 flex items-center justify-between text-xs text-white/40"><span>{videoDate(post.published_at || post.created_at)} 发布</span>{String(user?.user_id) === post.owner_id && <Link href={`/posts/new?post_id=${id}`} className="text-[#ff786c]">编辑 / 删除</Link>}</div><PostBody post={post} /></article>
       <ContentActions kind="post" id={post.post_id} />

@@ -120,12 +120,9 @@ export function VideoDiscovery({
         <section className="mb-8 rounded-2xl border border-white/8 bg-gradient-to-r from-[#261b20] via-[#14171f] to-[#10131a] p-6 sm:p-9">
           <p className="mb-3 flex items-center gap-2 text-xs text-[#ff8a80]">
             <Sparkles className="size-4" />
-            分享创作，遇见同好
+            分享创作
           </p>
           <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
-          <p className="mt-3 text-sm text-white/45">
-            看视频、聊感受，也可以去直播间一起度过此刻。
-          </p>
         </section>
         <DiscoveryNavigation mode={mode} category={category} />
         <DiscoveryGrid
