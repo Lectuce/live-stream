@@ -49,6 +49,7 @@ func newDiagnosticsServer(hub *ws.Hub, realtimeCtrl *realtimeConsumerController)
 	mux.Handle("/debug/kafka/realtime", kafka.RealtimeMetricsHandler())
 	mux.Handle("/debug/comment-likes/metrics", kafka.CommentLikeMetricsHandler())
 	mux.Handle("/debug/favorites/metrics", kafka.FavoriteMetricsHandler())
+	mux.Handle("/debug/comments/metrics", kafka.CommentCreateMetricsHandler())
 	if os.Getenv("BENCH_DIAGNOSTICS_CONSUMER_CONTROL") == "1" && realtimeCtrl != nil {
 		mux.HandleFunc("/debug/kafka/realtime/pause", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {

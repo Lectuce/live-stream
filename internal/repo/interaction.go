@@ -164,6 +164,18 @@ func CheckPublicVideo(ctx context.Context, videoID uint64) error {
 	return publicCommentTarget(dao.SC.Db.WithContext(ctx), model.CommentTargetVideo, videoID, false)
 }
 
+func CheckPublicPost(ctx context.Context, postID uint64) error {
+	return publicCommentTarget(dao.SC.Db.WithContext(ctx), model.CommentTargetPost, postID, false)
+}
+
+func FolderVideoIDs(ctx context.Context, folderID uint64) ([]uint64, error) {
+	var ids []uint64
+	err := dao.SC.Db.WithContext(ctx).Model(&model.FavoriteItem{}).
+		Where("folder_id = ?", folderID).
+		Pluck("video_id", &ids).Error
+	return ids, err
+}
+
 func FavoriteItemExists(ctx context.Context, folderID, videoID uint64) (bool, error) {
 	var exists int64
 	if err := dao.SC.Db.WithContext(ctx).Model(&model.FavoriteItem{}).

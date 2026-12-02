@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"hash/fnv"
 	"live-stream/internal/dao"
 	"sync"
 	"time"
@@ -13,9 +14,10 @@ import (
 )
 
 const (
-	SessionTTL            = 7 * 24 * time.Hour
-	sessionLocalCacheTTL  = 5 * time.Second
-	sessionLocalCacheMax  = 8192
+	SessionTTL           = 7 * 24 * time.Hour
+	sessionLocalCacheTTL = 5 * time.Second
+	sessionCacheShards   = 64
+	sessionLocalPerShard = 256
 )
 
 type cachedSession struct {
@@ -23,23 +25,38 @@ type cachedSession struct {
 	expiresAt time.Time
 }
 
-var (
-	sessionCacheMu     sync.RWMutex
-	sessionCacheClient *redis.Client
-	sessionCache       = make(map[string]cachedSession)
-)
+type sessionCacheShard struct {
+	mu      sync.RWMutex
+	client  *redis.Client
+	entries map[string]cachedSession
+}
+
+var sessionShards = func() [sessionCacheShards]sessionCacheShard {
+	var shards [sessionCacheShards]sessionCacheShard
+	for i := range shards {
+		shards[i].entries = make(map[string]cachedSession, 32)
+	}
+	return shards
+}()
+
+func sessionShard(key string) *sessionCacheShard {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	return &sessionShards[h.Sum32()&(sessionCacheShards-1)]
+}
 
 func getCachedSession(client *redis.Client, key string) (uint64, bool) {
 	if client == nil {
 		return 0, false
 	}
 	now := time.Now()
-	sessionCacheMu.RLock()
-	defer sessionCacheMu.RUnlock()
-	if sessionCacheClient != client {
+	s := sessionShard(key)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.client != client {
 		return 0, false
 	}
-	entry, ok := sessionCache[key]
+	entry, ok := s.entries[key]
 	if !ok || now.After(entry.expiresAt) {
 		return 0, false
 	}
@@ -51,32 +68,34 @@ func putCachedSession(client *redis.Client, key string, uid uint64) {
 		return
 	}
 	now := time.Now()
-	sessionCacheMu.Lock()
-	defer sessionCacheMu.Unlock()
-	if sessionCacheClient != client {
-		sessionCacheClient = client
-		sessionCache = make(map[string]cachedSession)
+	s := sessionShard(key)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client != client {
+		s.client = client
+		s.entries = make(map[string]cachedSession, 32)
 	}
-	if len(sessionCache) >= sessionLocalCacheMax {
-		for k, v := range sessionCache {
+	if len(s.entries) >= sessionLocalPerShard {
+		for k, v := range s.entries {
 			if now.After(v.expiresAt) {
-				delete(sessionCache, k)
+				delete(s.entries, k)
 			}
 		}
-		if len(sessionCache) >= sessionLocalCacheMax {
-			sessionCache = make(map[string]cachedSession)
+		if len(s.entries) >= sessionLocalPerShard {
+			s.entries = make(map[string]cachedSession, 32)
 		}
 	}
-	sessionCache[key] = cachedSession{
+	s.entries[key] = cachedSession{
 		uid:       uid,
 		expiresAt: now.Add(sessionLocalCacheTTL),
 	}
 }
 
 func deleteCachedSession(key string) {
-	sessionCacheMu.Lock()
-	delete(sessionCache, key)
-	sessionCacheMu.Unlock()
+	s := sessionShard(key)
+	s.mu.Lock()
+	delete(s.entries, key)
+	s.mu.Unlock()
 }
 
 // GenSessionToken 生成随机session token（hex字符串，作为cookie里sid）

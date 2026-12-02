@@ -122,7 +122,7 @@ func TestCreateCommentCoalescesConcurrentRetriesAndRejectsTamper(t *testing.T) {
 
 	reqID := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT `video_id` FROM `videos` WHERE .*video_id IN .*FOR SHARE").
+	mock.ExpectQuery("SELECT `video_id` FROM `videos` WHERE .*video_id IN .*").
 		WithArgs(uint64(7)).
 		WillReturnRows(sqlmock.NewRows([]string{"video_id"}).AddRow(7))
 	mock.ExpectExec("INSERT INTO `comments`.*ON DUPLICATE KEY UPDATE").

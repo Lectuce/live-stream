@@ -175,7 +175,7 @@ func TestCreateRootCommentsBatchMixedValidityAndIdempotency(t *testing.T) {
 	reqC := "33333333-3333-4333-8333-333333333333"
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT `video_id` FROM `videos` WHERE .*video_id IN .*FOR SHARE").
+	mock.ExpectQuery("SELECT `video_id` FROM `videos` WHERE .*video_id IN .*").
 		WithArgs(uint64(7), uint64(8)).
 		WillReturnRows(sqlmock.NewRows([]string{"video_id"}).AddRow(7))
 	mock.ExpectExec("INSERT INTO `comments`.*ON DUPLICATE KEY UPDATE").
@@ -203,5 +203,23 @@ func TestCreateRootCommentsBatchMixedValidityAndIdempotency(t *testing.T) {
 	}
 	if !errors.Is(res[3].Err, ErrCommentRequest) {
 		t.Fatalf("item 3 expected ErrCommentRequest, got %+v", res[3])
+	}
+}
+
+func TestPersistCommentCreateBatchDeduplicatesAndIgnoresConflicts(t *testing.T) {
+	mock := communityDB(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `comments`.*ON DUPLICATE KEY UPDATE").
+		WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectCommit()
+
+	err := PersistCommentCreateBatch(context.Background(), []model.Comment{
+		{ID: 1001, TargetType: "video", TargetID: 7, VideoID: 7, UserID: 9, RequestID: "r1", Content: "a", CreatedAt: now, Version: 1, AuditStatus: "pending"},
+		{ID: 1002, TargetType: "video", TargetID: 7, VideoID: 7, UserID: 9, RequestID: "r1", Content: "a", CreatedAt: now, Version: 1, AuditStatus: "pending"},
+		{ID: 1003, TargetType: "video", TargetID: 7, VideoID: 7, UserID: 10, RequestID: "r2", Content: "b", CreatedAt: now, Version: 1, AuditStatus: "pending"},
+	})
+	if err != nil {
+		t.Fatalf("PersistCommentCreateBatch failed: %v", err)
 	}
 }

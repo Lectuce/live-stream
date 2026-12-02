@@ -56,7 +56,7 @@ type cachedReplayEntry struct {
 	rawJSON []byte
 }
 
-var replayPageCache = newTTLPageCache(1*time.Second, 1024, func(v cachedReplayEntry) cachedReplayEntry {
+var replayPageCache = newTTLPageCache(3*time.Second, 1024, func(v cachedReplayEntry) cachedReplayEntry {
 	if v.dto == nil {
 		return v
 	}

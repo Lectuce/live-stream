@@ -35,6 +35,7 @@ func ChangeFavoriteFolder(ctx context.Context, id, owner uint64, name string, re
 	}
 	if remove {
 		InvalidateFavoriteFolderOwner(id, owner)
+		dao.DeleteFavoriteFolderCache(ctx, id)
 	}
 	return nil
 }
@@ -75,8 +76,8 @@ func SetFavorite(ctx context.Context, folderID, videoID, owner uint64, save bool
 				return err
 			}
 		}
-		changed, cacheErr := dao.ApplyFavoriteCache(ctx, folderID, videoID, save, func(c context.Context) (bool, error) {
-			return repo.FavoriteItemExists(c, folderID, videoID)
+		changed, cacheErr := dao.ApplyFavoriteCache(ctx, folderID, videoID, save, func(c context.Context) ([]uint64, error) {
+			return repo.FolderVideoIDs(c, folderID)
 		})
 		if cacheErr == nil {
 			if !changed {

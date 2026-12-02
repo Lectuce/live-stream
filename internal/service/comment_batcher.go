@@ -8,11 +8,12 @@ import (
 
 	"gorm.io/gorm"
 	"live-stream/internal/dao"
+	"live-stream/internal/kafka"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
 )
 
-const rootCommentMaxBatch = 64
+const rootCommentMaxBatch = 128
 
 type rootCommentTask struct {
 	db    *gorm.DB
@@ -37,7 +38,30 @@ func cloneComment(c *model.Comment) *model.Comment {
 	return &cp
 }
 
-var commentRequestCache = newTTLPageCache(30*time.Second, 8192, cloneComment)
+var (
+	commentRequestCache = newTTLPageCache(30*time.Second, 8192, cloneComment)
+	publicPostMetaCache = newTTLPageCache(5*time.Second, 8192, func(ok bool) bool { return ok })
+)
+
+func ensurePublicCommentTarget(ctx context.Context, targetType string, targetID uint64) error {
+	switch targetType {
+	case model.CommentTargetVideo:
+		return ensurePublicVideoTarget(ctx, targetID)
+	case model.CommentTargetPost:
+		if dao.SC != nil && dao.SC.Db != nil {
+			_, err := publicPostMetaCache.getOrLoad(ctx, dao.SC.Db, dao.SC.Redis, fmt.Sprint(targetID), func() (bool, error) {
+				if err := repo.CheckPublicPost(ctx, targetID); err != nil {
+					return false, err
+				}
+				return true, nil
+			})
+			return err
+		}
+		return repo.CheckPublicPost(ctx, targetID)
+	default:
+		return repo.ErrCommentTarget
+	}
+}
 
 func submitRootCommentBatch(ctx context.Context, db *gorm.DB, input repo.RootCommentBatchInput) (*model.Comment, error) {
 	shard := &rootCommentShards[input.TargetID&3]
@@ -102,7 +126,39 @@ func submitRootCommentBatch(ctx context.Context, db *gorm.DB, input repo.RootCom
 func createRootCommentCoalesced(ctx context.Context, targetType string, targetID, userID uint64, req model.CreateCommentRequest) (*model.Comment, error) {
 	db := dao.SC.Db
 	key := fmt.Sprintf("%d:%s", userID, req.RequestID)
+	useAsync := dao.SC != nil && dao.SC.Redis != nil && kafka.CommentCreateProducerReady()
+
 	comment, err := commentRequestCache.getOrLoad(ctx, db, dao.SC.Redis, key, func() (*model.Comment, error) {
+		if useAsync {
+			if err := ensurePublicCommentTarget(ctx, targetType, targetID); err != nil {
+				return nil, err
+			}
+			candidate := model.Comment{
+				ID:          dao.NextCommentID(),
+				TargetType:  targetType,
+				TargetID:    targetID,
+				UserID:      userID,
+				ParentID:    0,
+				Content:     req.Content,
+				RequestID:   req.RequestID,
+				CreatedAt:   time.Now().UTC().Truncate(time.Microsecond),
+				Version:     1,
+				AuditStatus: "pending",
+			}
+			if targetType == model.CommentTargetVideo {
+				candidate.VideoID = targetID
+			}
+			reserved, created, reserveErr := dao.ReserveCommentRequest(ctx, candidate)
+			if reserveErr == nil {
+				if !created {
+					return reserved, nil
+				}
+				if sendErr := kafka.SendCommentCreateEvent(ctx, *reserved); sendErr == nil {
+					return reserved, nil
+				}
+				dao.ReleaseCommentRequestReservation(ctx, userID, req.RequestID)
+			}
+		}
 		return submitRootCommentBatch(ctx, db, repo.RootCommentBatchInput{
 			TargetType: targetType,
 			TargetID:   targetID,

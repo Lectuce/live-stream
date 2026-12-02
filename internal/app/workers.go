@@ -45,6 +45,7 @@ func (a *application) startWorkers(ctx context.Context) (<-chan struct{}, error)
 	start("kafka persistence consumer", func() error { return kafka.StartKafkaConsumer(ctx) })
 	start("comment like consumer", func() error { return kafka.StartCommentLikeConsumer(ctx) })
 	start("favorite consumer", func() error { return kafka.StartFavoriteConsumer(ctx) })
+	start("comment create consumer", func() error { return kafka.StartCommentCreateConsumer(ctx) })
 	if a.realtimeCtrl == nil {
 		a.realtimeCtrl = newRealtimeConsumerController()
 	}

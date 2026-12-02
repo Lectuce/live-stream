@@ -156,6 +156,7 @@ func runSweep(args []string) (any, error) {
 		if store == nil {
 			return 0, len(ids)
 		}
+		waitCommentCreateDrain(context.Background(), client)
 		_ = deleteCommentsBatch(context.Background(), store.db, ids)
 		return len(ids), 0
 	}

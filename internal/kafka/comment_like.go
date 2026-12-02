@@ -29,8 +29,8 @@ var (
 const (
 	commentLikeGroupID      = "comment-like-consumer-v1"
 	commentLikeBatchSize    = 200
-	commentLikeBatchTimeout = 5 * time.Millisecond
-	commentLikeConsumeWait  = 50 * time.Millisecond
+	commentLikeBatchTimeout = 1 * time.Millisecond
+	commentLikeConsumeWait  = 25 * time.Millisecond
 )
 
 func commentLikeTopic() string {

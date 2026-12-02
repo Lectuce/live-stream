@@ -239,7 +239,6 @@ func CreateRootCommentsBatch(ctx context.Context, db *gorm.DB, inputs []RootComm
 		if len(videoIDs) > 0 {
 			var okIDs []uint64
 			if err := tx.Model(&model.Video{}).
-				Clauses(clause.Locking{Strength: "SHARE"}).
 				Where("video_id IN ? AND publish_status = 'published' AND process_status = 'ready' AND audit_status = 'approved'", videoIDs).
 				Pluck("video_id", &okIDs).Error; err != nil {
 				return err
@@ -253,7 +252,6 @@ func CreateRootCommentsBatch(ctx context.Context, db *gorm.DB, inputs []RootComm
 		if len(postIDs) > 0 {
 			var okIDs []uint64
 			if err := tx.Model(&model.Post{}).
-				Clauses(clause.Locking{Strength: "SHARE"}).
 				Where("post_id IN ? AND status = 'published'", postIDs).
 				Pluck("post_id", &okIDs).Error; err != nil {
 				return err
@@ -363,6 +361,38 @@ func CreateRootCommentsBatch(ctx context.Context, db *gorm.DB, inputs []RootComm
 		results[i].Comment = &cp
 	}
 	return results
+}
+
+// PersistCommentCreateBatch flushes a Kafka batch of async-created root comments
+// in one READ COMMITTED transaction using ON DUPLICATE KEY DO NOTHING so retries
+// remain strictly idempotent on (user_id, request_id).
+func PersistCommentCreateBatch(ctx context.Context, items []model.Comment) error {
+	if len(items) == 0 {
+		return nil
+	}
+	type reqKey struct {
+		userID    uint64
+		requestID string
+	}
+	seen := make(map[reqKey]struct{}, len(items))
+	deduped := make([]model.Comment, 0, len(items))
+	for _, it := range items {
+		if it.UserID == 0 || it.RequestID == "" {
+			continue
+		}
+		k := reqKey{userID: it.UserID, requestID: it.RequestID}
+		if _, exists := seen[k]; exists {
+			continue
+		}
+		seen[k] = struct{}{}
+		deduped = append(deduped, it)
+	}
+	if len(deduped) == 0 {
+		return nil
+	}
+	return dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&deduped).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }
 func ListVideoComments(ctx context.Context, videoID, rootID uint64, before time.Time, beforeID uint64, limit int) ([]model.CommentView, error) {
 	return ListComments(ctx, model.CommentTargetVideo, videoID, rootID, before, beforeID, limit)

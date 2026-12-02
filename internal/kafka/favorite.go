@@ -29,8 +29,8 @@ var (
 const (
 	favoriteGroupID      = "favorite-consumer-v1"
 	favoriteBatchSize    = 200
-	favoriteBatchTimeout = 5 * time.Millisecond
-	favoriteConsumeWait  = 50 * time.Millisecond
+	favoriteBatchTimeout = 1 * time.Millisecond
+	favoriteConsumeWait  = 25 * time.Millisecond
 )
 
 func favoriteTopic() string {

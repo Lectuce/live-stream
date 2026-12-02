@@ -33,6 +33,7 @@ func InitKafkaProducer() error {
 	writer = newWriter(brokers, topic)
 	_ = InitCommentLikeProducer()
 	_ = InitFavoriteProducer()
+	_ = InitCommentCreateProducer()
 	fmt.Printf("kafka writer init success, broker=%s, topic=%s, batch_timeout=%s\n", brokers[0], topic, producerBatchTimeout)
 	return nil
 }
@@ -97,6 +98,7 @@ func writeMessage(ctx context.Context, message kafka.Message) error {
 func Close() {
 	CloseCommentLikeProducer()
 	CloseFavoriteProducer()
+	CloseCommentCreateProducer()
 	if writer != nil {
 		_ = writer.Close()
 		log.Println("kafka producer closed")

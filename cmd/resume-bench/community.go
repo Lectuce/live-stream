@@ -194,6 +194,7 @@ func executeCommunityHTTP(
 			}(i)
 		}
 		wg.Wait()
+		waitCommentCreateDrain(ctx, client)
 
 		var rows []model.Comment
 		if err := db.WithContext(ctx).Where("user_id = ? AND request_id = ?", session.UserID, reqID).Find(&rows).Error; err != nil {
@@ -324,6 +325,7 @@ func executeCommunityHTTP(
 		}
 		return st, elapsed, err
 	})
+	waitCommentCreateDrain(ctx, client)
 	rw["comment_like_unlike"] = runConcurrentHTTPLoad("comment_like_unlike", client, rwReqs, concurrency, func(seq int) (int, time.Duration, error) {
 		sess := m.Sessions[seq%len(m.Sessions)]
 		cid := m.RootCommentIDs[(seq/len(m.Sessions))%min(50, len(m.RootCommentIDs))]
@@ -351,12 +353,20 @@ func executeCommunityHTTP(
 }
 
 func waitCommentLikeDrain(ctx context.Context, client *http.Client) {
+	waitMetricsDrain(ctx, client, "http://127.0.0.1:6060/debug/comment-likes/metrics")
+}
+
+func waitCommentCreateDrain(ctx context.Context, client *http.Client) {
+	waitMetricsDrain(ctx, client, "http://127.0.0.1:6060/debug/comments/metrics")
+}
+
+func waitMetricsDrain(ctx context.Context, client *http.Client, endpoint string) {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var env struct {
 			Pending int64 `json:"pending"`
 		}
-		st, _, _, err := doJSONRequest(ctx, client, http.MethodGet, "http://127.0.0.1:6060/debug/comment-likes/metrics", "", "", nil, &env)
+		st, _, _, err := doJSONRequest(ctx, client, http.MethodGet, endpoint, "", "", nil, &env)
 		if err != nil || st != http.StatusOK {
 			time.Sleep(300 * time.Millisecond)
 			return
