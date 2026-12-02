@@ -83,13 +83,13 @@ func runSeed(args []string) (any, error) {
 		users[i] = model.User{
 			Role: "user", UserName: fmt.Sprintf("%s_u_%06d", namespace, i),
 			UserEmail:    fmt.Sprintf("%s_u_%06d@example.invalid", namespace, i),
-			PasswordHash: "resume-bench-not-for-login",
+			PasswordHash: "bench-suite-not-for-login",
 		}
 	}
 	users[*usersN] = model.User{
 		Role: "admin", UserName: fmt.Sprintf("%s_admin", namespace),
 		UserEmail:    fmt.Sprintf("%s_admin@example.invalid", namespace),
-		PasswordHash: "resume-bench-not-for-login",
+		PasswordHash: "bench-suite-not-for-login",
 	}
 	if err := insertBatchedTX(ctx, store.db, users, 1000, func(chunk []model.User) {
 		for _, u := range chunk {
@@ -140,7 +140,7 @@ func runSeed(args []string) (any, error) {
 		published := now.Add(-time.Duration(i) * time.Millisecond)
 		videos[i] = model.Video{
 			OwnerID: regularUsers[i%len(regularUsers)].UserID, Category: "technology",
-			Title: fmt.Sprintf("%s video %06d", namespace, i), Description: "resume benchmark fixture",
+			Title: fmt.Sprintf("%s video %06d", namespace, i), Description: "benchmark suite fixture",
 			CoverURL: "/bench/cover.jpg", PlayURL: "/bench/video.mp4", MediaFile: "bench.mp4", DurationMS: 120000,
 			ProcessStatus: "ready", PublishStatus: "published", AuditStatus: "approved", ContentVersion: 1,
 			PublishedAt: &published, SubmittedAt: &published,

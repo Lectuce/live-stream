@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Black-box correctness and latency measurements used by resume-metrics-test.sh."""
+"""Black-box correctness and latency measurements used by bench-metrics-test.sh."""
 
 import argparse
 import concurrent.futures
@@ -77,7 +77,7 @@ class Client:
         return self.request(method, path, body=body, expected=expected)[0]
 
     def upload(self, path, filename):
-        boundary = "----resume-metrics-" + uuid.uuid4().hex
+        boundary = "----bench-metrics-" + uuid.uuid4().hex
         name = os.path.basename(filename)
         content = Path(filename).read_bytes()
         raw = (
@@ -135,7 +135,7 @@ def measure_requests(client, path, count, workers=16):
 
 def create_video(author, video_file, title):
     video = author.json("POST", "/api/v1/videos", {
-        "category": "general", "title": title, "description": "resume metrics",
+        "category": "general", "title": title, "description": "benchmark metrics",
     }, expected=(201,))["data"]
     video_id = int(video["video_id"])
     _, upload_seconds, _ = author.upload(f"/api/v1/videos/{video_id}/upload", video_file)
@@ -533,7 +533,7 @@ def main():
     parser.add_argument("--ws-url", default="ws://127.0.0.1:9000/api/v1/ws")
     parser.add_argument("--origin", default="http://localhost:5173")
     parser.add_argument("--admin-email", required=True)
-    parser.add_argument("--admin-password", default=os.environ.get("RESUME_ADMIN_PASSWORD", ""))
+    parser.add_argument("--admin-password", default=os.environ.get("BENCH_ADMIN_PASSWORD", ""))
     parser.add_argument("--video-file", required=True)
     parser.add_argument("--project", required=True)
     parser.add_argument("--output", required=True)
@@ -550,7 +550,7 @@ def main():
     parser.add_argument("--kafka-rewind", type=int, default=10)
     args = parser.parse_args()
     if not args.admin_password:
-        parser.error("--admin-password or RESUME_ADMIN_PASSWORD is required")
+        parser.error("--admin-password or BENCH_ADMIN_PASSWORD is required")
     if args.requests < 1 or args.workers < 1 or args.video_samples < 1:
         parser.error("counts must be positive")
     if bool(args.backend_stop_command) != bool(args.backend_start_command):
@@ -559,7 +559,7 @@ def main():
         parser.error("--video-file does not exist")
 
     guest, author, viewer, admin = [Client(args.base_url) for _ in range(4)]
-    password = "ResumeMetrics123!"
+    password = "BenchMetrics123!"
     author_info = register(author, "metricsauthor", password)
     viewer_info = register(viewer, "metricsviewer", password)
     admin_info = login(admin, args.admin_email, args.admin_password)
@@ -613,5 +613,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        print(f"resume metrics failed: {error}", file=sys.stderr)
+        print(f"benchmark metrics failed: {error}", file=sys.stderr)
         raise

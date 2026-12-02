@@ -50,7 +50,7 @@ func main() {
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "resume-bench:", err)
+		fmt.Fprintln(os.Stderr, "bench-suite:", err)
 		var failed *verificationError
 		if errors.As(err, &failed) {
 			os.Exit(3)
@@ -60,7 +60,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `Usage: go run ./cmd/resume-bench <command> [options]
+	fmt.Fprintln(os.Stderr, `Usage: go run ./cmd/bench-suite <command> [options]
 
 Commands:
   seed         Insert namespaced benchmark data (chunked TX) + Redis sessions & write manifest

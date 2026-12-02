@@ -4,9 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-OUT="${OUT:-bin/resume-bench}"
+OUT="${OUT:-bin/bench-suite}"
 mkdir -p "$(dirname "$OUT")"
-go build -o "$OUT" ./cmd/resume-bench
+go build -o "$OUT" ./cmd/bench-suite
 echo "Built standalone load-generator binary: $OUT"
 echo "Copy '$OUT' and your manifest.json to a separate load machine, then run:"
 echo "  ulimit -n 65535"

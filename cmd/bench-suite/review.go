@@ -271,7 +271,7 @@ func seedReadyDraftVideos(ctx context.Context, db *gorm.DB, ownerID uint64, name
 }
 
 func runUploadMatrix(ctx context.Context, db *gorm.DB, client *http.Client, base string, author authSession, namespace, sizesCSV string, conc int) ([]uploadCaseReport, []uint64) {
-	tmpDir, err := os.MkdirTemp("", "resume-upload-*")
+	tmpDir, err := os.MkdirTemp("", "bench-upload-*")
 	if err != nil {
 		return []uploadCaseReport{{Case: "setup", ErrorSamples: []string{err.Error()}}}, nil
 	}

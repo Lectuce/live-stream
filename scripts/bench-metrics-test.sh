@@ -5,8 +5,8 @@ set -Eeuo pipefail
 BASE_URL="http://127.0.0.1:9000"
 WS_URL="ws://127.0.0.1:9000/api/v1/ws"
 ORIGIN="http://localhost:5173"
-ADMIN_EMAIL="${RESUME_ADMIN_EMAIL:-}"
-ADMIN_PASSWORD="${RESUME_ADMIN_PASSWORD:-}"
+ADMIN_EMAIL="${BENCH_ADMIN_EMAIL:-}"
+ADMIN_PASSWORD="${BENCH_ADMIN_PASSWORD:-}"
 VIDEO_FILE=""
 REQUESTS=30
 WORKERS=10
@@ -23,15 +23,15 @@ OUTPUT_ROOT="test-results"
 
 usage() {
   cat <<'EOF'
-Usage: bash scripts/resume-metrics-test.sh [options]
+Usage: bash scripts/bench-metrics-test.sh [options]
 
-Measures the non-WebSocket resume claims: message reliability, Feed,
-video review and community interactions. The backend and its dependencies
+Measures the non-WebSocket correctness and latency metrics: message reliability,
+Feed, video review and community interactions. The backend and its dependencies
 must already be running.
 
 Required:
-  --admin-email EMAIL       Or set RESUME_ADMIN_EMAIL.
-  RESUME_ADMIN_PASSWORD     Administrator password (kept out of argv).
+  --admin-email EMAIL       Or set BENCH_ADMIN_EMAIL.
+  BENCH_ADMIN_PASSWORD      Administrator password (kept out of argv).
 
 Options:
   --base-url URL            Default: http://127.0.0.1:9000
@@ -54,7 +54,7 @@ Options:
   -h, --help
 
 Example:
-  RESUME_ADMIN_PASSWORD='...' bash scripts/resume-metrics-test.sh \
+  BENCH_ADMIN_PASSWORD='...' bash scripts/bench-metrics-test.sh \
     --admin-email admin@example.com --requests 100 --workers 20
 EOF
 }
@@ -87,8 +87,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -n $ADMIN_EMAIL ]] || { echo "--admin-email or RESUME_ADMIN_EMAIL is required" >&2; exit 2; }
-[[ -n $ADMIN_PASSWORD ]] || { echo "RESUME_ADMIN_PASSWORD is required" >&2; exit 2; }
+[[ -n $ADMIN_EMAIL ]] || { echo "--admin-email or BENCH_ADMIN_EMAIL is required" >&2; exit 2; }
+[[ -n $ADMIN_PASSWORD ]] || { echo "BENCH_ADMIN_PASSWORD is required" >&2; exit 2; }
 for value in "$REQUESTS" "$WORKERS" "$VIDEO_SAMPLES" "$REVIEW_CONCURRENCY" "$KAFKA_REWIND"; do
   [[ $value =~ ^[1-9][0-9]*$ ]] || { echo "Counts must be positive integers: $value" >&2; exit 2; }
 done
@@ -108,9 +108,9 @@ fi
 
 STAMP=$(date +%Y%m%d-%H%M%S)
 if [[ $OUTPUT_ROOT = /* ]]; then
-  RESULT_DIR="$OUTPUT_ROOT/resume-metrics-$STAMP"
+  RESULT_DIR="$OUTPUT_ROOT/bench-metrics-$STAMP"
 else
-  RESULT_DIR="$PROJECT_ROOT/$OUTPUT_ROOT/resume-metrics-$STAMP"
+  RESULT_DIR="$PROJECT_ROOT/$OUTPUT_ROOT/bench-metrics-$STAMP"
 fi
 mkdir -p "$RESULT_DIR"
 TMP_DIR=$(mktemp -d)
@@ -122,7 +122,7 @@ if [[ -z $VIDEO_FILE ]]; then
     echo "ffmpeg is required when --video-file is omitted" >&2
     exit 2
   }
-  VIDEO_FILE="$TMP_DIR/resume-metrics.mp4"
+  VIDEO_FILE="$TMP_DIR/bench-metrics.mp4"
   ffmpeg -hide_banner -loglevel error -y \
     -f lavfi -i color=c=black:s=640x360:r=25 -f lavfi -i anullsrc=r=44100:cl=stereo \
     -t 2 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart \
@@ -139,7 +139,7 @@ go test ./internal/repo ./internal/service -count=1 2>&1 | tee "$RESULT_DIR/corr
 
 printf '\n==> Running real HTTP/Kafka/Redis/MySQL measurements\n'
 HTTP_JSON="$RESULT_DIR/http-metrics.json"
-RESUME_ADMIN_PASSWORD="$ADMIN_PASSWORD" python3 "$SCRIPT_DIR/resume-metrics-http.py" \
+BENCH_ADMIN_PASSWORD="$ADMIN_PASSWORD" python3 "$SCRIPT_DIR/bench-metrics-http.py" \
   --project "$PROJECT_ROOT" \
   --base-url "$BASE_URL" \
   --ws-url "$WS_URL" \
@@ -199,7 +199,7 @@ f = summary["feed"]
 v = summary["video_review"]
 c = summary["community"]
 recovery = "未执行（未传 stop/start 命令）" if r["restart_recovery_ms"] is None else f'{r["restart_recovery_ms"]}ms'
-text = f"""# 简历指标测试结果
+text = f"""# 基准指标测试结果
 
 测试通过：**{summary['passed']}**
 
@@ -232,23 +232,18 @@ text = f"""# 简历指标测试结果
 - 评论列表/回复列表 P95：{c['comment_list']['p95_ms']}ms / {c['reply_list']['p95_ms']}ms
 - 互动写入 P95：{c['interaction_write_p95_ms']}ms
 
-## 可用于简历的写法
+## 核心指标摘要
 
-只有在相同环境至少独立运行 3 次，并且结果波动可接受后，才使用下列数字：
+仅在相同环境至少独立运行 3 轮、确认结果稳定后采纳下列数值：
 
-```html
-<p class="resume-bullet"><strong>消息可靠性：</strong>实时广播与落库拆分为独立 Kafka 消费组，结合 room_seq、Redis/MySQL 分层 Replay 和事务化点赞聚合；故障与重复消费测试中重复记录为 {r['duplicate_persisted_rows']}，Redis Replay 命中率 {r['redis_replay_hit_rate'] * 100:.2f}%，命中路径 P95 {r['redis_replay_p95_ms']}ms。</p>
-
-<p class="resume-bullet"><strong>Feed 流：</strong>直播和视频热门流采用候选快照与游标分页，关注流通过事务 Outbox 生成动态；连续翻页重复和稳定运行漏项均为 {duplicates + missing}，页面 SQL 数保持常数级，接口最差 P95 {first_p95}ms。</p>
-
-<p class="resume-bullet"><strong>视频投稿与内容审核：</strong>拆分处理、审核和发布状态，通过版本校验、行锁及事务审核记录阻止旧版本覆盖；并发审核仅 1 个请求成功，旧版本拦截率 {v['stale_review_rejection_rate'] * 100:.2f}%，审核 P95 {v['review_p95_ms']}ms。</p>
-
-<p class="resume-bullet"><strong>社区互动：</strong>两级评论、点赞和收藏通过归属校验、唯一约束和事务保证幂等；{c['duplicate_comment_requests']} 次相同 request_id 并发请求仅生成 {c['duplicate_comment_rows']} 条评论，重复点赞/取消后计数保持 {c['like_count_after_put']}/{c['like_count_after_delete']}，互动写入 P95 {c['interaction_write_p95_ms']}ms。</p>
-```
+- **消息可靠性**：实时广播与落库拆分为独立 Kafka 消费组，结合 `room_seq`、Redis/MySQL 分层补拉和事务化点赞聚合；故障与重复消费测试中重复记录为 {r['duplicate_persisted_rows']}，Redis 补拉命中率 {r['redis_replay_hit_rate'] * 100:.2f}%，命中路径 P95 {r['redis_replay_p95_ms']}ms。
+- **Feed 流**：直播和视频热门流采用候选快照与游标分页，关注流通过事务 Outbox 生成动态；连续翻页重复和稳定运行漏项均为 {duplicates + missing}，页面 SQL 数保持常数级，接口最差 P95 {first_p95}ms。
+- **视频投稿与内容审核**：拆分处理、审核和发布状态，通过版本校验、行锁及事务审核记录阻止旧版本覆盖；并发审核仅 1 个请求成功，旧版本拦截率 {v['stale_review_rejection_rate'] * 100:.2f}%，审核 P95 {v['review_p95_ms']}ms。
+- **社区互动**：两级评论、点赞和收藏通过归属校验、唯一约束和事务保证幂等；{c['duplicate_comment_requests']} 次相同 `request_id` 并发请求仅生成 {c['duplicate_comment_rows']} 条评论，重复点赞/取消后计数保持 {c['like_count_after_put']}/{c['like_count_after_delete']}，互动写入 P95 {c['interaction_write_p95_ms']}ms。
 """
 markdown_path.write_text(text, encoding="utf-8")
 PY
 
-printf '\nAll resume metrics passed.\n'
+printf '\nAll benchmark metrics passed.\n'
 printf 'Result directory: %s\n' "$RESULT_DIR"
 printf 'Summary: %s\n' "$RESULT_DIR/summary.md"

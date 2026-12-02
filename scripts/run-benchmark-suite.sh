@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 RUN_ID="$(date +%Y%m%d-%H%M%S)"
-RESULT_DIR="${RESULT_DIR:-test-results/resume-metrics-$RUN_ID}"
+RESULT_DIR="${RESULT_DIR:-test-results/bench-suite-$RUN_ID}"
 MANIFEST="${MANIFEST:-$RESULT_DIR/manifest.json}"
 BASE_URL="${BASE_URL:-http://127.0.0.1:9000}"
 WS_URL="${WS_URL:-ws://127.0.0.1:9000/api/v1/ws}"
@@ -39,7 +39,7 @@ echo "==> Running deterministic Feed SQL-count checks"
 go test ./internal/service -run '^TestFeedSQLCount_' -count=1 -v 2>&1 | tee "$RESULT_DIR/feed-sql-count.log"
 
 echo "==> Seeding benchmark data (profile=$PROFILE)"
-go run ./cmd/resume-bench seed \
+go run ./cmd/bench-suite seed \
   --confirm-test-data \
   --manifest "$MANIFEST" \
   --users "$SEED_USERS" \
@@ -87,10 +87,10 @@ if [[ -n "${UPLOAD_SIZES_MB:-}" ]]; then
 fi
 
 status=0
-go run ./cmd/resume-bench suite "${SUITE_ARGS[@]}" | tee "$RESULT_DIR/suite.json" || status=1
+go run ./cmd/bench-suite suite "${SUITE_ARGS[@]}" | tee "$RESULT_DIR/suite.json" || status=1
 
 namespace="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["namespace"])' "$MANIFEST")"
 printf '\nResults: %s\n' "$RESULT_DIR"
 printf 'Markdown Report: %s/suite-report.md\n' "$RESULT_DIR"
-printf 'Cleanup after inspection:\n  go run ./cmd/resume-bench cleanup --manifest %q --namespace %q --confirm-cleanup\n' "$MANIFEST" "$namespace"
+printf 'Cleanup after inspection:\n  go run ./cmd/bench-suite cleanup --manifest %q --namespace %q --confirm-cleanup\n' "$MANIFEST" "$namespace"
 exit "$status"

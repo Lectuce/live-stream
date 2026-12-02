@@ -245,7 +245,7 @@ func collectEnvironmentMeta(m *manifest, bandwidth string, conc map[string]int) 
 
 func renderSuiteMarkdown(r suiteReport, outDir, manifestPath, namespace string) string {
 	var b strings.Builder
-	b.WriteString("# Resume Metrics Suite Report\n\n")
+	b.WriteString("# Benchmark Suite Report\n\n")
 	b.WriteString(fmt.Sprintf("- **Passed**: %v\n", r.Passed))
 	b.WriteString(fmt.Sprintf("- **Warmup Ran**: %v\n", r.WarmupRan))
 	b.WriteString(fmt.Sprintf("- **Independent Rounds**: %d\n", len(r.Rounds)))
@@ -273,6 +273,6 @@ func renderSuiteMarkdown(r suiteReport, outDir, manifestPath, namespace string) 
 	}
 	b.WriteString(fmt.Sprintf("- **Concurrency**: %s\n", strings.Join(parts, ", ")))
 	b.WriteString(fmt.Sprintf("- **Runtime**: recorded_at=`%s`, total_duration=`%.2fs`\n\n", r.Environment.RecordedAt.Format(time.RFC3339), r.Environment.TotalSeconds))
-	b.WriteString(fmt.Sprintf("Full JSON saved at `%s`. Clean up fixture with:\n\n```bash\ngo run ./cmd/resume-bench cleanup --manifest %s --namespace %s --confirm-cleanup\n```\n", filepath.Join(outDir, "suite-report.json"), manifestPath, namespace))
+	b.WriteString(fmt.Sprintf("Full JSON saved at `%s`. Clean up fixture with:\n\n```bash\ngo run ./cmd/bench-suite cleanup --manifest %s --namespace %s --confirm-cleanup\n```\n", filepath.Join(outDir, "suite-report.json"), manifestPath, namespace))
 	return b.String()
 }
