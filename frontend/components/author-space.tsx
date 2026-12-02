@@ -7,6 +7,8 @@ import {
   ArrowUpRight,
   Bell,
   Bookmark,
+  Camera,
+  Check,
   Clock3,
   FileText,
   Film,
@@ -15,8 +17,10 @@ import {
   PenLine,
   Play,
   RadioTower,
+  RotateCcw,
   Sparkles,
   Upload,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import { AppHeader } from '@/components/app-header';
@@ -24,36 +28,127 @@ import { useAuth } from '@/components/auth-provider';
 import { FollowButton } from '@/components/follow-button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { videoDate, videoDuration } from '@/components/creator-video-ui';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { PostsList } from '@/components/posts-list';
 import type { PublicUser, VideoPage } from '@/lib/types';
 
 export function AuthorSpace({ userId }: { userId: string }) {
-  const { apiBase, user, loading } = useAuth();
-  return <><AppHeader /><SpaceContent key={`${apiBase}:${userId}:${user?.user_id ?? 'guest'}`} base={apiBase} userId={userId} viewerId={user ? String(user.user_id) : ''} authLoading={loading} /></>;
+  const { apiBase, user, loading, updateUser, refresh } = useAuth();
+  return <><AppHeader /><SpaceContent key={`${apiBase}:${userId}:${user?.user_id ?? 'guest'}`} base={apiBase} userId={userId} viewerId={user ? String(user.user_id) : ''} profileVersion={user?.profile_version} authLoading={loading} onAuthUserUpdate={updateUser} onAuthRefresh={refresh} /></>;
 }
 
-function SpaceContent({ base, userId, viewerId, authLoading }: { base: string; userId: string; viewerId: string; authLoading: boolean }) {
+function SpaceContent({ base, userId, viewerId, profileVersion, authLoading, onAuthUserUpdate, onAuthRefresh }: { base: string; userId: string; viewerId: string; profileVersion?: number; authLoading: boolean; onAuthUserUpdate: (next: import('@/lib/types').User) => void; onAuthRefresh: () => Promise<void> }) {
   const [author, setAuthor] = useState<PublicUser | null>(null);
   const [page, setPage] = useState<VideoPage | null>(null);
   const [error, setError] = useState('');
   const [pageError, setPageError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileNotice, setProfileNotice] = useState('');
+  const [editingBio, setEditingBio] = useState(false);
+  const [bioDraft, setBioDraft] = useState('');
   const [retry, setRetry] = useState(0);
   const pending = useRef(false);
   const pagination = useRef<AbortController | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const isOwner = !!viewerId && viewerId === author?.user_id;
 
   useEffect(() => {
     const controller = new AbortController();
     void Promise.all([api.publicUser(base, userId, controller.signal), api.authorVideos(base, userId, '', controller.signal)])
       .then(([profile, videos]) => {
-        if (!controller.signal.aborted) { setAuthor(profile.data); setPage(videos.data); setError(''); }
+        if (!controller.signal.aborted) {
+          setAuthor(profile.data);
+          setBioDraft(profile.data.bio || '');
+          setPage(videos.data);
+          setError('');
+        }
       }).catch((err: unknown) => {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : '主页读取失败');
       });
     return () => { controller.abort(); pagination.current?.abort(); };
   }, [base, userId, retry]);
+
+  async function handleAvatarSelect(file: File) {
+    if (profileBusy) return;
+    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+      setProfileError('仅支持 JPEG 或 PNG 格式图片');
+      setProfileNotice('');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setProfileError('头像图片不能超过 2MiB');
+      setProfileNotice('');
+      return;
+    }
+    setProfileBusy(true);
+    setProfileError('');
+    setProfileNotice('');
+    try {
+      const { data } = await api.uploadAvatar(base, file, profileVersion);
+      setAuthor((prev) => prev ? { ...prev, avatar_url: data.avatar_url || '' } : prev);
+      onAuthUserUpdate(data);
+      setProfileNotice('头像已更新');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        void onAuthRefresh();
+        setRetry((v) => v + 1);
+      }
+      setProfileError(err instanceof Error ? err.message : '头像上传失败');
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function handleResetAvatar() {
+    if (profileBusy) return;
+    setProfileBusy(true);
+    setProfileError('');
+    setProfileNotice('');
+    try {
+      const { data } = await api.updateProfile(base, { avatar_url: '', profile_version: profileVersion });
+      setAuthor((prev) => prev ? { ...prev, avatar_url: data.avatar_url || '' } : prev);
+      onAuthUserUpdate(data);
+      setProfileNotice('已恢复默认头像');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        void onAuthRefresh();
+        setRetry((v) => v + 1);
+      }
+      setProfileError(err instanceof Error ? err.message : '恢复默认头像失败');
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function handleSaveBio() {
+    if (profileBusy) return;
+    const trimmed = bioDraft.trim();
+    if (Array.from(trimmed).length > 500) {
+      setProfileError('个人简介最多 500 字');
+      return;
+    }
+    setProfileBusy(true);
+    setProfileError('');
+    setProfileNotice('');
+    try {
+      const { data } = await api.updateProfile(base, { bio: trimmed, profile_version: profileVersion });
+      setAuthor((prev) => prev ? { ...prev, bio: data.bio ?? trimmed } : prev);
+      setBioDraft(data.bio ?? trimmed);
+      onAuthUserUpdate(data);
+      setEditingBio(false);
+      setProfileNotice('个人简介已更新');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        void onAuthRefresh();
+        setRetry((v) => v + 1);
+      }
+      setProfileError(err instanceof Error ? err.message : '简介更新失败');
+    } finally {
+      setProfileBusy(false);
+    }
+  }
 
   async function loadMore() {
     if (!page?.has_more || pending.current) return;
@@ -84,11 +179,117 @@ function SpaceContent({ base, userId, viewerId, authLoading }: { base: string; u
         <section className="creator-panel overflow-hidden">
           <div className="h-28 border-b border-white/5 bg-gradient-to-r from-[#ff4d3d]/20 via-[#8f536b]/10 to-[#11151d] sm:h-36" />
           <div className="relative px-5 pb-7 sm:px-8">
-            <Avatar className="-mt-9 mb-4 size-20 border-4 border-[#0f1219] text-2xl"><AvatarImage src={author.avatar_url || undefined} /><AvatarFallback>{author.user_name.slice(0, 1)}</AvatarFallback></Avatar>
-            <div className="flex flex-wrap items-start justify-between gap-5">
-              <div className="min-w-0 flex-1"><h1 className="break-words text-2xl font-bold">{author.user_name}</h1><p className="mt-2 whitespace-pre-wrap break-words text-sm text-white/50">{author.bio || '这位创作者还没有填写简介。'}</p></div>
-              {!authLoading && (isOwner ? <span className="rounded-full border border-[#ff786c]/20 bg-[#ff4d3d]/10 px-4 py-2 text-xs font-semibold text-[#ff8a80]">我的主页</span> : <FollowButton userId={author.user_id} onChange={(state) => setAuthor((value) => value ? { ...value, follower_count: state.follower_count } : value)} />)}
+            <div className="-mt-9 mb-4 flex flex-wrap items-end gap-4">
+              <div className="relative">
+                <Avatar className="size-20 border-4 border-[#0f1219] text-2xl"><AvatarImage src={author.avatar_url || undefined} /><AvatarFallback>{author.user_name.slice(0, 1)}</AvatarFallback></Avatar>
+                {!authLoading && isOwner && (
+                  <>
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      className="sr-only"
+                      accept="image/jpeg,image/png"
+                      aria-label="选择头像图片"
+                      disabled={profileBusy}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        if (file) void handleAvatarSelect(file);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={profileBusy}
+                      aria-label="更换头像"
+                      title="更换头像（JPEG/PNG，≤2MiB）"
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="absolute right-0 bottom-0 grid size-7 place-items-center rounded-full border border-white/15 bg-[#191f2b] text-white/85 shadow transition hover:border-[#ff786c]/60 hover:bg-[#ff4d3d] hover:text-white disabled:opacity-50"
+                    >
+                      {profileBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Camera className="size-3.5" />}
+                    </button>
+                  </>
+                )}
+              </div>
+              {!authLoading && isOwner && (
+                <div className="flex flex-wrap items-center gap-2 pb-1">
+                  <button
+                    type="button"
+                    disabled={profileBusy}
+                    onClick={() => avatarInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[.04] px-3 py-1.5 text-xs text-white/75 transition hover:border-[#ff786c]/40 hover:text-white disabled:opacity-50"
+                  >
+                    <Camera className="size-3.5" />更换头像
+                  </button>
+                  {author.avatar_url && (
+                    <button
+                      type="button"
+                      disabled={profileBusy}
+                      onClick={() => void handleResetAvatar()}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-transparent px-3 py-1.5 text-xs text-white/45 transition hover:border-white/25 hover:text-white/80 disabled:opacity-50"
+                    >
+                      <RotateCcw className="size-3" />恢复默认
+                    </button>
+                  )}
+                  <span className="text-[11px] text-white/35">JPEG / PNG，≤ 2MiB</span>
+                </div>
+              )}
             </div>
+            <div className="flex flex-wrap items-start justify-between gap-5">
+              <div className="min-w-0 flex-1">
+                <h1 className="break-words text-2xl font-bold">{author.user_name}</h1>
+                {editingBio && isOwner ? (
+                  <div className="mt-3 max-w-xl space-y-2.5">
+                    <textarea
+                      value={bioDraft}
+                      onChange={(event) => setBioDraft(event.target.value)}
+                      maxLength={500}
+                      rows={3}
+                      disabled={profileBusy}
+                      placeholder="写一段个人简介，让大家认识你…"
+                      className="creator-input w-full resize-y text-sm leading-6"
+                    />
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={profileBusy}
+                        onClick={() => void handleSaveBio()}
+                        className="creator-primary py-1.5 text-xs"
+                      >
+                        {profileBusy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}保存简介
+                      </button>
+                      <button
+                        type="button"
+                        disabled={profileBusy}
+                        onClick={() => { setEditingBio(false); setBioDraft(author.bio || ''); setProfileError(''); }}
+                        className="creator-secondary py-1.5 text-xs"
+                      >
+                        <X className="size-3.5" />取消
+                      </button>
+                      <span className="ml-auto text-xs tabular-nums text-white/35">{Array.from(bioDraft).length} / 500</span>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm text-white/50">{author.bio || '这位创作者还没有填写简介。'}</p>
+                )}
+              </div>
+              {!authLoading && (isOwner ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {!editingBio && (
+                    <button
+                      type="button"
+                      disabled={profileBusy}
+                      onClick={() => { setBioDraft(author.bio || ''); setEditingBio(true); setProfileError(''); setProfileNotice(''); }}
+                      className="creator-secondary py-1.5 text-xs"
+                    >
+                      <PenLine className="size-3.5" />编辑简介
+                    </button>
+                  )}
+                  <span className="rounded-full border border-[#ff786c]/20 bg-[#ff4d3d]/10 px-4 py-2 text-xs font-semibold text-[#ff8a80]">我的主页</span>
+                </div>
+              ) : <FollowButton userId={author.user_id} onChange={(state) => setAuthor((value) => value ? { ...value, follower_count: state.follower_count } : value)} />)}
+            </div>
+            {profileError && <p role="alert" className="mt-3 text-xs text-red-300">{profileError}</p>}
+            {profileNotice && <output className="mt-3 block text-xs text-emerald-300">{profileNotice}</output>}
             <dl className="mt-6 flex gap-8 text-sm">
               {[[author.video_count, '投稿'], [author.follower_count, '粉丝'], [author.following_count, '关注']].map(([count, label]) => <div key={label}><dt className="text-white/40">{label}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{count}</dd></div>)}
             </dl>

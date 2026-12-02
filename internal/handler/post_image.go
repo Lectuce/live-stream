@@ -60,18 +60,16 @@ func normalizePostImage(data []byte) ([]byte, error) {
 	return output.Bytes(), nil
 }
 
-func UploadPostImage(c *gin.Context) {
-	uid, ok := postIdentity(c)
-	if !ok {
-		return
-	}
+// readAndNormalizeUploadedImage enforces single-part multipart JPEG/PNG upload
+// limits using a bounded processing slot and re-encodes as JPEG.
+func readAndNormalizeUploadedImage(c *gin.Context, slot chan struct{}) ([]byte, bool) {
 	select {
-	case postImageSlot <- struct{}{}:
-		defer func() { <-postImageSlot }()
+	case slot <- struct{}{}:
+		defer func() { <-slot }()
 	default:
 		c.Header("Retry-After", "2")
 		c.JSON(429, gin.H{"message": "图片正在处理，请稍后重试"})
-		return
+		return nil, false
 	}
 	controller := http.NewResponseController(c.Writer)
 	_ = controller.SetReadDeadline(time.Now().Add(time.Minute))
@@ -80,30 +78,42 @@ func UploadPostImage(c *gin.Context) {
 	reader, err := c.Request.MultipartReader()
 	if err != nil {
 		c.JSON(400, gin.H{"message": "请使用multipart上传图片"})
-		return
+		return nil, false
 	}
 	part, err := reader.NextPart()
 	if err != nil || part.FormName() != "file" {
 		c.JSON(400, gin.H{"message": "需要file图片字段"})
-		return
+		return nil, false
 	}
 	data, err := io.ReadAll(io.LimitReader(part, (2<<20)+1))
 	part.Close()
 	if err != nil {
 		c.JSON(400, gin.H{"message": "图片读取失败"})
-		return
+		return nil, false
 	}
 	if len(data) > 2<<20 {
 		c.JSON(413, gin.H{"message": "图片不能超过2MiB"})
-		return
+		return nil, false
 	}
 	if _, err = reader.NextPart(); err != io.EOF {
 		c.JSON(400, gin.H{"message": "每次仅上传一张图片"})
-		return
+		return nil, false
 	}
 	encoded, err := normalizePostImage(data)
 	if err != nil {
 		c.JSON(400, gin.H{"message": err.Error()})
+		return nil, false
+	}
+	return encoded, true
+}
+
+func UploadPostImage(c *gin.Context) {
+	uid, ok := postIdentity(c)
+	if !ok {
+		return
+	}
+	encoded, ok := readAndNormalizeUploadedImage(c, postImageSlot)
+	if !ok {
 		return
 	}
 	id := uuid.NewString()

@@ -33,6 +33,12 @@ func SetUpRousters(r *gin.Engine, hub *ws.Hub) {
 			authRequierd.GET("/me", func(c *gin.Context) {
 				handler.GetMe(c)
 			})
+			authRequierd.PATCH("/me", func(c *gin.Context) {
+				handler.UpdateMe(c)
+			})
+			authRequierd.POST("/me/avatar", func(c *gin.Context) {
+				handler.UploadAvatar(c)
+			})
 			authRequierd.POST("/logout", func(c *gin.Context) {
 				handler.LogOut(c)
 			})
@@ -80,6 +86,8 @@ func SetUpRousters(r *gin.Engine, hub *ws.Hub) {
 		}
 
 		users := apiV1Group.Group("/users")
+		users.GET("/avatars/:avatar_id", handler.ServeAvatar)
+		users.HEAD("/avatars/:avatar_id", handler.ServeAvatar)
 		users.GET("/:user_id", handler.GetPublicUser)
 		users.GET("/:user_id/videos", handler.ListPublicAuthorVideos)
 		users.GET("/:user_id/posts", handler.ListAuthorPosts)

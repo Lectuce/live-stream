@@ -138,6 +138,14 @@ export const api = {
   ),
   myRoom: (base: string) => request<ApiEnvelope<Room | null>>(base, '/api/v1/rooms/mine'),
   me: (base: string) => request<ApiEnvelope<User>>(base, '/api/v1/auth/me'),
+  uploadAvatar: (base: string, file: File, expectedVersion?: number, signal?: AbortSignal) => {
+    const body = new FormData();
+    body.append('file', file);
+    const query = expectedVersion && expectedVersion > 0 ? `?expected_version=${expectedVersion}` : '';
+    return request<ApiEnvelope<User>>(base, `/api/v1/auth/me/avatar${query}`, { method: 'POST', body, signal });
+  },
+  updateProfile: (base: string, payload: { bio?: string; avatar_url?: string; profile_version?: number }, signal?: AbortSignal) =>
+    request<ApiEnvelope<User>>(base, '/api/v1/auth/me', { method: 'PATCH', body: JSON.stringify(payload), signal }),
   login: (base: string, email: string, password: string) => request<ApiEnvelope<User>>(base, '/api/v1/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   register: (base: string, username: string, email: string, password: string) => request<ApiEnvelope<User>>(base, '/api/v1/auth/register', { method: 'POST', body: JSON.stringify({ username, email, password }) }),
   logout: (base: string) => request<{ message: string }>(base, '/api/v1/auth/logout', { method: 'POST' }),

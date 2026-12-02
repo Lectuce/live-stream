@@ -45,6 +45,8 @@ export interface User {
   user_name: string;
   user_email: string;
   avatar_url?: string;
+  bio?: string;
+  profile_version?: number;
   created_at: string;
   updated_at: string;
 }
