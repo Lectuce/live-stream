@@ -77,13 +77,21 @@ func commentRequestKey(userID uint64, requestID string) string {
 	return fmt.Sprintf("comment:req:%d:%s", userID, requestID)
 }
 
+type commentWirePayload struct {
+	Comment   model.Comment `json:"comment"`
+	RequestID string        `json:"request_id"`
+}
+
 // ReserveCommentRequest atomically claims (user_id, request_id) in Redis or
 // returns the previously reserved comment payload for idempotency checks.
 func ReserveCommentRequest(ctx context.Context, c model.Comment) (reserved *model.Comment, created bool, err error) {
 	if SC == nil || SC.Redis == nil {
 		return nil, false, fmt.Errorf("redis unavailable")
 	}
-	payload, err := json.Marshal(c)
+	payload, err := json.Marshal(commentWirePayload{
+		Comment:   c,
+		RequestID: c.RequestID,
+	})
 	if err != nil {
 		return nil, false, err
 	}
@@ -105,11 +113,12 @@ func ReserveCommentRequest(ctx context.Context, c model.Comment) (reserved *mode
 		cp := c
 		return &cp, true, nil
 	}
-	var existing model.Comment
-	if err := json.Unmarshal([]byte(rawJSON), &existing); err != nil {
+	var wire commentWirePayload
+	if err := json.Unmarshal([]byte(rawJSON), &wire); err != nil {
 		return nil, false, err
 	}
-	return &existing, false, nil
+	wire.Comment.RequestID = wire.RequestID
+	return &wire.Comment, false, nil
 }
 
 func ReleaseCommentRequestReservation(ctx context.Context, userID uint64, requestID string) {

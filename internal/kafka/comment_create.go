@@ -78,6 +78,27 @@ func CloseCommentCreateProducer() {
 	}
 }
 
+type commentCreateWireMessage struct {
+	Comment   model.Comment `json:"comment"`
+	RequestID string        `json:"request_id"`
+}
+
+func encodeCommentCreateWire(item model.Comment) ([]byte, error) {
+	return json.Marshal(commentCreateWireMessage{
+		Comment:   item,
+		RequestID: item.RequestID,
+	})
+}
+
+func decodeCommentCreateWire(raw []byte) (model.Comment, error) {
+	var wire commentCreateWireMessage
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return model.Comment{}, err
+	}
+	wire.Comment.RequestID = wire.RequestID
+	return wire.Comment, nil
+}
+
 func SendCommentCreateEvent(ctx context.Context, item model.Comment) error {
 	commentCreateMu.RLock()
 	w := commentCreateWriter
@@ -85,7 +106,7 @@ func SendCommentCreateEvent(ctx context.Context, item model.Comment) error {
 	if w == nil {
 		return fmt.Errorf("comment create kafka writer not initialized")
 	}
-	payload, err := json.Marshal(item)
+	payload, err := encodeCommentCreateWire(item)
 	if err != nil {
 		return err
 	}
@@ -211,8 +232,8 @@ func StartCommentCreateConsumer(ctx context.Context) error {
 				}
 				continue
 			}
-			var item model.Comment
-			if err := json.Unmarshal(res.msg.Value, &item); err != nil {
+			item, err := decodeCommentCreateWire(res.msg.Value)
+			if err != nil {
 				_ = commitUntilSuccess(ctx, reader, res.msg)
 				commentCreateConsumed.Add(1)
 				continue

@@ -84,7 +84,7 @@ func TestNextCommentIDAndReserveCommentRequest(t *testing.T) {
 	c2.ID = id2
 	c2.Content = "tampered"
 	res2, created2, err := ReserveCommentRequest(context.Background(), c2)
-	if err != nil || created2 || res2.ID != id1 || res2.Content != "first" {
+	if err != nil || created2 || res2.ID != id1 || res2.Content != "first" || res2.RequestID != "req-abc" {
 		t.Fatalf("duplicate reserve unexpected: res=%+v created=%v err=%v", res2, created2, err)
 	}
 
