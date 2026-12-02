@@ -57,10 +57,15 @@ type DanmakuConfig struct {
 	Delivery    DeliveryConfig    `mapstructure:"delivery"`
 	Replay      ReplayConfig      `yaml:"replay" mapstructure:"replay"`
 	RecentCache RecentCacheConfig `yaml:"recent_cache" mapstructure:"recent_cache"`
+	History     HistoryConfig     `yaml:"history" mapstructure:"history"`
 	HotRoom     HotRoomConfig     `yaml:"hot_room" mapstructure:"hot_room"`
 	HotRanking  HotRankingConfig  `yaml:"hot_ranking" mapstructure:"hot_ranking"`
 	SlowClient  SlowClientConfig  `yaml:"slow_client" mapstructure:"slow_client"`
 	Like        LikeConfig        `yaml:"like" mapstructure:"like"`
+}
+
+type HistoryConfig struct {
+	MaxItems int `yaml:"max_items" mapstructure:"max_items"`
 }
 
 type LikeConfig struct {

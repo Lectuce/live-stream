@@ -59,6 +59,7 @@ func LoadConfig() *model.Config {
 
 	v.SetDefault("danmaku.recent_cache.size", 1000)
 	v.SetDefault("danmaku.recent_cache.ttl_seconds", 300)
+	v.SetDefault("danmaku.history.max_items", 500)
 	v.SetDefault("danmaku.hot_room.adaptive_sampling_enabled", true)
 	v.SetDefault("danmaku.hot_room.online_threshold", 5000)
 	v.SetDefault("danmaku.hot_room.max_fanout_deliveries_per_second", 150000)

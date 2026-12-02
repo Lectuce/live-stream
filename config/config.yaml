@@ -70,6 +70,9 @@ danmaku:
   recent_cache:
     size: 1000
     ttl_seconds: 300
+  # 直播间右侧弹幕历史按房间容量窗口保留最新条数，仅当新弹幕持续写入超出上限时挤出最旧记录。
+  history:
+    max_items: 500
   # 热门房间仍优先实时推送；预计扇出超过预算时才按比例采样，完整数据可从缓存补拉。
   hot_room:
     enter_windows: 3

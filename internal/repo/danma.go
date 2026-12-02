@@ -85,17 +85,38 @@ func DeleteRoomDanma(ctx context.Context, danma *model.Danma) error {
 	}
 }
 
-func SelectMessageByCursor(ctx context.Context, roomID uint64, beforeID uint64, limit int) ([]model.Danma, error) {
-	query := dao.SC.Db.WithContext(ctx).
+// SelectRoomHistoryFloorID returns the oldest retained message ID within a
+// room's latest maxItems capacity window, or 0 when the room has <= maxItems.
+func SelectRoomHistoryFloorID(ctx context.Context, roomID uint64, maxItems int) (uint64, error) {
+	if maxItems <= 0 {
+		return 0, nil
+	}
+	var floorID uint64
+	err := dao.SC.Db.WithContext(ctx).
+		Model(&model.Danma{}).
+		Select("id").
 		Where("room_id = ?", roomID).
 		Order("id DESC").
-		Limit(limit)
+		Offset(maxItems - 1).
+		Limit(1).
+		Scan(&floorID).Error
+	if err != nil {
+		return 0, fmt.Errorf("select room history floor id failed: %w", err)
+	}
+	return floorID, nil
+}
 
+func SelectMessageByCursor(ctx context.Context, roomID uint64, beforeID uint64, limit int, minID uint64) ([]model.Danma, error) {
+	query := dao.SC.Db.WithContext(ctx).
+		Where("room_id = ?", roomID)
+	if minID > 0 {
+		query = query.Where("id >= ?", minID)
+	}
 	if beforeID > 0 {
 		query = query.Where("id < ?", beforeID)
 	}
 	var danmas []model.Danma
-	err := query.Find(&danmas).Error
+	err := query.Order("id DESC").Limit(limit).Find(&danmas).Error
 	if err != nil {
 		return nil, fmt.Errorf("select messages by cursor failed: %w", err)
 	}

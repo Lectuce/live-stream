@@ -14,6 +14,15 @@ import (
 	"time"
 )
 
+const defaultDanmakuHistoryMaxItems = 500
+
+func DanmakuHistoryMaxItems() int {
+	if config.GlobalConfig != nil && config.GlobalConfig.Danmaku.History.MaxItems > 0 {
+		return config.GlobalConfig.Danmaku.History.MaxItems
+	}
+	return defaultDanmakuHistoryMaxItems
+}
+
 func GetDanmaHistory(ctx context.Context, roomID uint64, cursor uint64, limit int) (*model.MessageCursorDTO, error) {
 	if limit <= 0 {
 		limit = 50
@@ -22,7 +31,20 @@ func GetDanmaHistory(ctx context.Context, roomID uint64, cursor uint64, limit in
 		limit = 100
 	}
 
-	danmas, err := repo.SelectMessageByCursor(ctx, roomID, cursor, limit+1)
+	floorID, err := repo.SelectRoomHistoryFloorID(ctx, roomID, DanmakuHistoryMaxItems())
+	if err != nil {
+		log.Printf("get danmas history floor failed: %v", err)
+		return nil, err
+	}
+	if cursor > 0 && floorID > 0 && cursor <= floorID {
+		return &model.MessageCursorDTO{
+			Items:      []model.Danma{},
+			NextCursor: 0,
+			HasMore:    false,
+		}, nil
+	}
+
+	danmas, err := repo.SelectMessageByCursor(ctx, roomID, cursor, limit+1, floorID)
 	if err != nil {
 		log.Printf("get danmas history failed: %v", err)
 		return nil, err
