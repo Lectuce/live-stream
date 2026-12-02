@@ -5,16 +5,21 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"github.com/google/uuid"
-	"live-stream/internal/dao"
-	"live-stream/internal/model"
-	"live-stream/internal/repo"
+	"fmt"
 	"math"
 	"os"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
+	"live-stream/internal/dao"
+	"live-stream/internal/model"
+	"live-stream/internal/repo"
 )
 
 type videoFeedCursor struct {
@@ -163,6 +168,123 @@ func videoCandidates(ctx context.Context, mode, category string) ([]uint64, erro
 	}
 	return rankVideoCandidates(cards, signals, mode, time.Now().UTC()), nil
 }
+const videoDiscoveryFirstPageCacheTTL = 1500 * time.Millisecond
+
+type cachedVideoPage struct {
+	page      model.VideoDiscoveryPage
+	expiresAt time.Time
+}
+
+type videoPageFlightCall struct {
+	done chan struct{}
+	page *model.VideoDiscoveryPage
+	err  error
+}
+
+var (
+	videoPageCacheMu    sync.RWMutex
+	videoPageCacheDB    *gorm.DB
+	videoPageCacheRedis *redis.Client
+	videoPageCache      = make(map[string]cachedVideoPage)
+
+	videoPageFlightMu    sync.Mutex
+	videoPageFlightDB    *gorm.DB
+	videoPageFlightRedis *redis.Client
+	videoPageFlights     = make(map[string]*videoPageFlightCall)
+)
+
+func cloneVideoDiscoveryPage(p model.VideoDiscoveryPage) *model.VideoDiscoveryPage {
+	cp := p
+	return &cp
+}
+
+func getCachedVideoFirstPage(db *gorm.DB, rdb *redis.Client, key string) (*model.VideoDiscoveryPage, bool) {
+	now := time.Now()
+	videoPageCacheMu.RLock()
+	defer videoPageCacheMu.RUnlock()
+	if videoPageCacheDB != db || videoPageCacheRedis != rdb {
+		return nil, false
+	}
+	entry, ok := videoPageCache[key]
+	if !ok || now.After(entry.expiresAt) {
+		return nil, false
+	}
+	return cloneVideoDiscoveryPage(entry.page), true
+}
+
+func putCachedVideoFirstPage(db *gorm.DB, rdb *redis.Client, key string, page *model.VideoDiscoveryPage) {
+	if page == nil {
+		return
+	}
+	now := time.Now()
+	videoPageCacheMu.Lock()
+	defer videoPageCacheMu.Unlock()
+	if videoPageCacheDB != db || videoPageCacheRedis != rdb {
+		videoPageCacheDB = db
+		videoPageCacheRedis = rdb
+		videoPageCache = make(map[string]cachedVideoPage)
+	}
+	if len(videoPageCache) >= 256 {
+		for k, v := range videoPageCache {
+			if now.After(v.expiresAt) {
+				delete(videoPageCache, k)
+			}
+		}
+		if len(videoPageCache) >= 256 {
+			videoPageCache = make(map[string]cachedVideoPage)
+		}
+	}
+	videoPageCache[key] = cachedVideoPage{
+		page:      *page,
+		expiresAt: now.Add(videoDiscoveryFirstPageCacheTTL),
+	}
+}
+
+func loadOrCacheVideoFirstPage(ctx context.Context, key string, loader func() (*model.VideoDiscoveryPage, error)) (*model.VideoDiscoveryPage, error) {
+	if dao.SC == nil || dao.SC.Db == nil {
+		return loader()
+	}
+	db, rdb := dao.SC.Db, dao.SC.Redis
+	if cached, ok := getCachedVideoFirstPage(db, rdb, key); ok {
+		return cached, nil
+	}
+	videoPageFlightMu.Lock()
+	if videoPageFlightDB != db || videoPageFlightRedis != rdb {
+		videoPageFlightDB = db
+		videoPageFlightRedis = rdb
+		videoPageFlights = make(map[string]*videoPageFlightCall)
+	}
+	if existing, ok := videoPageFlights[key]; ok {
+		videoPageFlightMu.Unlock()
+		select {
+		case <-existing.done:
+			if existing.err != nil {
+				return nil, existing.err
+			}
+			return cloneVideoDiscoveryPage(*existing.page), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &videoPageFlightCall{done: make(chan struct{})}
+	videoPageFlights[key] = call
+	videoPageFlightMu.Unlock()
+
+	defer func() {
+		videoPageFlightMu.Lock()
+		delete(videoPageFlights, key)
+		videoPageFlightMu.Unlock()
+		close(call.done)
+	}()
+
+	call.page, call.err = loader()
+	if call.err != nil {
+		return nil, call.err
+	}
+	putCachedVideoFirstPage(db, rdb, key, call.page)
+	return cloneVideoDiscoveryPage(*call.page), nil
+}
+
 func GetVideoDiscovery(ctx context.Context, mode, category, raw string, limit int) (*model.VideoDiscoveryPage, error) {
 	if limit < 1 || limit > 50 || (mode != "latest" && mode != "hot" && mode != "recommended") || (category != "" && !model.ValidVideoCategory(category)) {
 		return nil, ErrInvalidFeedCursor
@@ -173,58 +295,76 @@ func GetVideoDiscovery(ctx context.Context, mode, category, raw string, limit in
 	if e != nil {
 		return nil, e
 	}
-	page := &model.VideoDiscoveryPage{Items: make([]model.VideoCard, 0), Mode: mode}
 	if mode == "latest" {
-		items, e := repo.LatestVideoCards(ctx, category, c.Time, c.ID, limit+1)
-		if e != nil {
-			return nil, e
-		}
-		page.HasMore = len(items) > limit
-		if page.HasMore {
-			items = items[:limit]
-			last := items[len(items)-1]
-			c.Time, c.ID = last.PublishedAt, last.VideoID
-			page.NextCursor = encodeVideoCursor(c)
-		}
-		page.Items = items
-	} else {
-		var snapshot dao.VideoSnapshot
-		redisCtx, stop := context.WithTimeout(ctx, time.Second)
-		if raw != "" {
-			snapshot, e = dao.VideoSnapshotRead(redisCtx, c.Snapshot)
-			stop()
-		} else {
-			stop()
-			c.Snapshot, snapshot, e = dao.VideoSnapshotCurrent(ctx, mode, category, func() ([]uint64, error) { return videoCandidates(ctx, mode, category) })
-		}
-		if e != nil {
-			if raw == "" && (errors.Is(e, dao.ErrVideoDiscoveryUnavailable) || errors.Is(e, dao.ErrVideoSnapshotExpired)) {
-				fallback, err := GetVideoDiscovery(ctx, "latest", category, "", limit)
-				if fallback != nil {
-					fallback.Degraded = true
-				}
-				return fallback, err
+		buildLatest := func() (*model.VideoDiscoveryPage, error) {
+			page := &model.VideoDiscoveryPage{Items: make([]model.VideoCard, 0), Mode: mode}
+			items, err := repo.LatestVideoCards(ctx, category, c.Time, c.ID, limit+1)
+			if err != nil {
+				return nil, err
 			}
-			return nil, e
+			page.HasMore = len(items) > limit
+			if page.HasMore {
+				items = items[:limit]
+				last := items[len(items)-1]
+				cur := c
+				cur.Time, cur.ID = last.PublishedAt, last.VideoID
+				page.NextCursor = encodeVideoCursor(cur)
+			}
+			page.Items = items
+			ids := make([]uint64, 0, len(page.Items))
+			for _, v := range page.Items {
+				ids = append(ids, v.VideoID)
+			}
+			page.DeliveryToken = dao.VideoDeliveryToken(ctx, ids)
+			return page, nil
 		}
-		if snapshot.Mode != mode || snapshot.Category != category || c.Offset > len(snapshot.IDs) {
-			return nil, ErrInvalidFeedCursor
+		if raw == "" {
+			key := fmt.Sprintf("latest:%s:%d", category, limit)
+			return loadOrCacheVideoFirstPage(ctx, key, buildLatest)
 		}
+		return buildLatest()
+	}
+
+	var snapshot dao.VideoSnapshot
+	redisCtx, stop := context.WithTimeout(ctx, time.Second)
+	if raw != "" {
+		snapshot, e = dao.VideoSnapshotRead(redisCtx, c.Snapshot)
+		stop()
+	} else {
+		stop()
+		c.Snapshot, snapshot, e = dao.VideoSnapshotCurrent(ctx, mode, category, func() ([]uint64, error) { return videoCandidates(ctx, mode, category) })
+	}
+	if e != nil {
+		if raw == "" && (errors.Is(e, dao.ErrVideoDiscoveryUnavailable) || errors.Is(e, dao.ErrVideoSnapshotExpired)) {
+			fallback, err := GetVideoDiscovery(ctx, "latest", category, "", limit)
+			if fallback != nil {
+				fallback.Degraded = true
+			}
+			return fallback, err
+		}
+		return nil, e
+	}
+	if snapshot.Mode != mode || snapshot.Category != category || c.Offset > len(snapshot.IDs) {
+		return nil, ErrInvalidFeedCursor
+	}
+	buildSnapshotPage := func() (*model.VideoDiscoveryPage, error) {
+		cur := c
+		page := &model.VideoDiscoveryPage{Items: make([]model.VideoCard, 0), Mode: mode}
 		// Fetch a bounded window first (min 60) to avoid fetching 480+ rows on every page;
 		// only fall back to the remaining tail if heavy tombstones prevent filling limit.
-		batchEnd := min(len(snapshot.IDs), c.Offset+max(limit*3, 60))
-		cards, e := repo.VideoCards(ctx, snapshot.IDs[c.Offset:batchEnd], category)
-		if e != nil {
-			return nil, e
+		batchEnd := min(len(snapshot.IDs), cur.Offset+max(limit*3, 60))
+		cards, err := repo.VideoCards(ctx, snapshot.IDs[cur.Offset:batchEnd], category)
+		if err != nil {
+			return nil, err
 		}
 		byID := map[uint64]model.VideoCard{}
 		for _, v := range cards {
 			byID[v.VideoID] = v
 		}
 		consumeWindow := func(end int) {
-			for c.Offset < end && len(page.Items) < limit {
-				id := snapshot.IDs[c.Offset]
-				c.Offset++
+			for cur.Offset < end && len(page.Items) < limit {
+				id := snapshot.IDs[cur.Offset]
+				cur.Offset++
 				if v, ok := byID[id]; ok {
 					page.Items = append(page.Items, v)
 				}
@@ -242,28 +382,31 @@ func GetVideoDiscovery(ctx context.Context, mode, category, raw string, limit in
 			consumeWindow(len(snapshot.IDs))
 		}
 		// Skip a hidden tail so has_more=false is accurate for this read.
-		for c.Offset < len(snapshot.IDs) {
-			if _, ok := byID[snapshot.IDs[c.Offset]]; ok {
+		for cur.Offset < len(snapshot.IDs) {
+			if _, ok := byID[snapshot.IDs[cur.Offset]]; ok {
 				break
 			}
-			if c.Offset >= batchEnd {
+			if cur.Offset >= batchEnd {
 				break
 			}
-			c.Offset++
+			cur.Offset++
 		}
-		page.HasMore = c.Offset < len(snapshot.IDs)
+		page.HasMore = cur.Offset < len(snapshot.IDs)
 		if page.HasMore {
-			page.NextCursor = encodeVideoCursor(c)
+			page.NextCursor = encodeVideoCursor(cur)
 		}
+		ids := make([]uint64, 0, len(page.Items))
+		for _, v := range page.Items {
+			ids = append(ids, v.VideoID)
+		}
+		page.DeliveryToken = dao.VideoDeliveryToken(ctx, ids)
+		return page, nil
 	}
-	ids := make([]uint64, 0, len(page.Items))
-	for _, v := range page.Items {
-		ids = append(ids, v.VideoID)
+	if raw == "" {
+		key := fmt.Sprintf("%s:%s:%d:%s", mode, category, limit, c.Snapshot)
+		return loadOrCacheVideoFirstPage(ctx, key, buildSnapshotPage)
 	}
-	short, stop := context.WithTimeout(ctx, 150*time.Millisecond)
-	defer stop()
-	page.DeliveryToken = dao.VideoDeliveryToken(short, ids)
-	return page, nil
+	return buildSnapshotPage()
 }
 
 type discoverySearchCursor struct {

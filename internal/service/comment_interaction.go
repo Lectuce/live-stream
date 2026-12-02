@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 	"live-stream/internal/dao"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
@@ -78,9 +82,114 @@ func decodeHotCommentCursor(text, kind string, targetID uint64) (hotCommentCurso
 	return c, nil
 }
 
+const publicCommentFirstPageTTL = 2 * time.Second
+
+type cachedCommentPage struct {
+	page      model.CommentPage
+	expiresAt time.Time
+}
+
+type commentPageFlightCall struct {
+	done chan struct{}
+	page *model.CommentPage
+	err  error
+}
+
+var (
+	commentPageCacheMu sync.RWMutex
+	commentPageCacheDB *gorm.DB
+	commentPageCache   = make(map[string]cachedCommentPage)
+
+	commentPageFlightMu sync.Mutex
+	commentPageFlightDB *gorm.DB
+	commentPageFlights  = make(map[string]*commentPageFlightCall)
+)
+
+func cloneCommentPage(p model.CommentPage) *model.CommentPage {
+	cp := p
+	return &cp
+}
+
+func loadOrCachePublicCommentFirstPage(ctx context.Context, key string, loader func() (*model.CommentPage, error)) (*model.CommentPage, error) {
+	if dao.SC == nil || dao.SC.Db == nil {
+		return loader()
+	}
+	db := dao.SC.Db
+	now := time.Now()
+	commentPageCacheMu.RLock()
+	if commentPageCacheDB == db {
+		if entry, ok := commentPageCache[key]; ok && !now.After(entry.expiresAt) {
+			commentPageCacheMu.RUnlock()
+			return cloneCommentPage(entry.page), nil
+		}
+	}
+	commentPageCacheMu.RUnlock()
+
+	commentPageFlightMu.Lock()
+	if commentPageFlightDB != db {
+		commentPageFlightDB = db
+		commentPageFlights = make(map[string]*commentPageFlightCall)
+	}
+	if existing, ok := commentPageFlights[key]; ok {
+		commentPageFlightMu.Unlock()
+		select {
+		case <-existing.done:
+			if existing.err != nil {
+				return nil, existing.err
+			}
+			return cloneCommentPage(*existing.page), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &commentPageFlightCall{done: make(chan struct{})}
+	commentPageFlights[key] = call
+	commentPageFlightMu.Unlock()
+
+	defer func() {
+		commentPageFlightMu.Lock()
+		delete(commentPageFlights, key)
+		commentPageFlightMu.Unlock()
+		close(call.done)
+	}()
+
+	call.page, call.err = loader()
+	if call.err != nil {
+		return nil, call.err
+	}
+	commentPageCacheMu.Lock()
+	if commentPageCacheDB != db {
+		commentPageCacheDB = db
+		commentPageCache = make(map[string]cachedCommentPage)
+	}
+	if len(commentPageCache) >= 512 {
+		now = time.Now()
+		for k, v := range commentPageCache {
+			if now.After(v.expiresAt) {
+				delete(commentPageCache, k)
+			}
+		}
+		if len(commentPageCache) >= 512 {
+			commentPageCache = make(map[string]cachedCommentPage)
+		}
+	}
+	commentPageCache[key] = cachedCommentPage{
+		page:      *call.page,
+		expiresAt: time.Now().Add(publicCommentFirstPageTTL),
+	}
+	commentPageCacheMu.Unlock()
+	return cloneCommentPage(*call.page), nil
+}
+
 func GetCommentPage(ctx context.Context, kind string, targetID, rootID, viewer uint64, sort, value string, limit int) (*model.CommentPage, error) {
 	if limit < 1 || limit > 50 {
 		return nil, ErrCommentInput
+	}
+	if viewer == 0 && sort == "latest" && value == "" {
+		key := fmt.Sprintf("%s:%d:%d:%d", kind, targetID, rootID, limit)
+		return loadOrCachePublicCommentFirstPage(ctx, key, func() (*model.CommentPage, error) {
+			return ListComments(ctx, kind, targetID, rootID, value, limit)
+		})
 	}
 	var page *model.CommentPage
 	var err error

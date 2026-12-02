@@ -194,6 +194,17 @@ func runSeed(args []string) (any, error) {
 		}
 	}
 
+	rootReplyTargets := make([]int64, rootCount)
+	if replyCount > 0 && rootCount > 0 {
+		for i := 0; i < replyCount; i++ {
+			rootIdx := i % rootCount
+			if *repliesPerRoot > 0 {
+				rootIdx = i / (*repliesPerRoot)
+			}
+			rootReplyTargets[rootIdx]++
+		}
+	}
+
 	roots := make([]model.Comment, rootCount)
 	for i := range roots {
 		video := videos[i%len(videos)]
@@ -201,7 +212,7 @@ func runSeed(args []string) (any, error) {
 			VideoID: video.VideoID, TargetType: model.CommentTargetVideo, TargetID: video.VideoID,
 			UserID: regularUsers[i%len(regularUsers)].UserID, RequestID: uuid.NewString(),
 			Content: fmt.Sprintf("%s root %06d", namespace, i), CreatedAt: now.Add(time.Duration(i) * time.Microsecond),
-			Version: 1, AuditStatus: "approved", LikeCount: int64(commentLikeTargets[i]),
+			Version: 1, AuditStatus: "approved", LikeCount: int64(commentLikeTargets[i]), ReplyCount: rootReplyTargets[i],
 		}
 	}
 	if err := insertBatchedTX(ctx, store.db, roots, 1000, func(chunk []model.Comment) {

@@ -2,13 +2,19 @@ package dao
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
-	"time"
 )
 
 var ErrVideoSnapshotExpired = errors.New("video snapshot expired")
@@ -19,6 +25,78 @@ type VideoSnapshot struct {
 	IDs            []uint64
 }
 
+type cachedVideoSnapshot struct {
+	snapshot  VideoSnapshot
+	expiresAt time.Time
+}
+
+type videoSnapshotFlightCall struct {
+	done chan struct{}
+	id   string
+	snap VideoSnapshot
+	err  error
+}
+
+var (
+	videoSnapCacheMu     sync.RWMutex
+	videoSnapCacheClient *redis.Client
+	videoSnapCache       = make(map[string]cachedVideoSnapshot)
+
+	videoSnapFlightMu     sync.Mutex
+	videoSnapFlightClient *redis.Client
+	videoSnapFlights      = make(map[string]*videoSnapshotFlightCall)
+)
+
+const (
+	videoSnapshotLocalTTL     = 2 * time.Minute
+	videoSnapshotLocalMaxSize = 512
+	videoDeliveryTTL          = 10 * time.Minute
+)
+
+func getCachedVideoSnapshot(client *redis.Client, id string) (VideoSnapshot, bool) {
+	if client == nil {
+		return VideoSnapshot{}, false
+	}
+	now := time.Now()
+	videoSnapCacheMu.RLock()
+	defer videoSnapCacheMu.RUnlock()
+	if videoSnapCacheClient != client {
+		return VideoSnapshot{}, false
+	}
+	entry, ok := videoSnapCache[id]
+	if !ok || now.After(entry.expiresAt) {
+		return VideoSnapshot{}, false
+	}
+	return entry.snapshot, true
+}
+
+func putCachedVideoSnapshot(client *redis.Client, id string, s VideoSnapshot) {
+	if client == nil || id == "" {
+		return
+	}
+	now := time.Now()
+	videoSnapCacheMu.Lock()
+	defer videoSnapCacheMu.Unlock()
+	if videoSnapCacheClient != client {
+		videoSnapCacheClient = client
+		videoSnapCache = make(map[string]cachedVideoSnapshot)
+	}
+	if len(videoSnapCache) >= videoSnapshotLocalMaxSize {
+		for k, v := range videoSnapCache {
+			if now.After(v.expiresAt) {
+				delete(videoSnapCache, k)
+			}
+		}
+		if len(videoSnapCache) >= videoSnapshotLocalMaxSize {
+			videoSnapCache = make(map[string]cachedVideoSnapshot)
+		}
+	}
+	videoSnapCache[id] = cachedVideoSnapshot{
+		snapshot:  s,
+		expiresAt: now.Add(videoSnapshotLocalTTL),
+	}
+}
+
 func VideoSnapshotRead(ctx context.Context, id string) (VideoSnapshot, error) {
 	var s VideoSnapshot
 	if _, err := uuid.Parse(id); err != nil {
@@ -26,6 +104,9 @@ func VideoSnapshotRead(ctx context.Context, id string) (VideoSnapshot, error) {
 	}
 	if SC == nil || SC.Redis == nil {
 		return s, ErrVideoDiscoveryUnavailable
+	}
+	if cached, ok := getCachedVideoSnapshot(SC.Redis, id); ok {
+		return cached, nil
 	}
 	b, err := SC.Redis.Get(ctx, "feed:video:snapshot:"+id).Bytes()
 	if errors.Is(err, redis.Nil) {
@@ -37,6 +118,7 @@ func VideoSnapshotRead(ctx context.Context, id string) (VideoSnapshot, error) {
 	if json.Unmarshal(b, &s) != nil || len(s.IDs) > 500 {
 		return s, ErrVideoSnapshotExpired
 	}
+	putCachedVideoSnapshot(SC.Redis, id, s)
 	return s, nil
 }
 func VideoSnapshotCurrent(ctx context.Context, mode, category string, build func() ([]uint64, error)) (string, VideoSnapshot, error) {
@@ -44,28 +126,64 @@ func VideoSnapshotCurrent(ctx context.Context, mode, category string, build func
 	if SC == nil || SC.Redis == nil {
 		return "", s, ErrVideoDiscoveryUnavailable
 	}
+	client := SC.Redis
 	key := "feed:video:current:" + mode + ":" + category
 	readCtx, readCancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer readCancel()
-	if id, err := SC.Redis.Get(readCtx, key).Result(); err == nil {
+	if id, err := client.Get(readCtx, key).Result(); err == nil {
 		s, e := VideoSnapshotRead(readCtx, id)
 		return id, s, e
 	} else if !errors.Is(err, redis.Nil) {
 		return "", s, ErrVideoDiscoveryUnavailable
 	}
+
+	// Coalesce concurrent cold builds inside this process so bursts share one Redis lock/build.
+	videoSnapFlightMu.Lock()
+	if videoSnapFlightClient != client {
+		videoSnapFlightClient = client
+		videoSnapFlights = make(map[string]*videoSnapshotFlightCall)
+	}
+	if existing, ok := videoSnapFlights[key]; ok {
+		videoSnapFlightMu.Unlock()
+		select {
+		case <-existing.done:
+			return existing.id, existing.snap, existing.err
+		case <-ctx.Done():
+			return "", s, ctx.Err()
+		}
+	}
+	call := &videoSnapshotFlightCall{done: make(chan struct{})}
+	videoSnapFlights[key] = call
+	videoSnapFlightMu.Unlock()
+
+	defer func() {
+		videoSnapFlightMu.Lock()
+		delete(videoSnapFlights, key)
+		videoSnapFlightMu.Unlock()
+		close(call.done)
+	}()
+
+	call.id, call.snap, call.err = rebuildVideoSnapshotCurrent(ctx, client, key, mode, category, build)
+	return call.id, call.snap, call.err
+}
+
+func rebuildVideoSnapshotCurrent(ctx context.Context, client *redis.Client, key, mode, category string, build func() ([]uint64, error)) (string, VideoSnapshot, error) {
+	var s VideoSnapshot
+	readCtx, readCancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer readCancel()
 	lock := key + ":lock"
 	token := uuid.NewString()
-	ok, err := SC.Redis.SetNX(readCtx, lock, token, 10*time.Second).Result()
+	ok, err := client.SetNX(readCtx, lock, token, 10*time.Second).Result()
 	if err != nil || !ok {
 		return "", s, ErrVideoDiscoveryUnavailable
 	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		defer cancel()
-		SC.Redis.Eval(cleanup, `if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0`, []string{lock}, token)
+		client.Eval(cleanup, `if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0`, []string{lock}, token)
 	}()
 	// Double check after taking the rebuild lease.
-	if id, err := SC.Redis.Get(readCtx, key).Result(); err == nil {
+	if id, err := client.Get(readCtx, key).Result(); err == nil {
 		s, e := VideoSnapshotRead(readCtx, id)
 		return id, s, e
 	}
@@ -78,7 +196,7 @@ func VideoSnapshotCurrent(ctx context.Context, mode, category string, build func
 	id := uuid.NewString()
 	writeCtx, writeCancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer writeCancel()
-	_, err = SC.Redis.TxPipelined(writeCtx, func(p redis.Pipeliner) error {
+	_, err = client.TxPipelined(writeCtx, func(p redis.Pipeliner) error {
 		p.Set(writeCtx, "feed:video:snapshot:"+id, b, 10*time.Minute)
 		p.Set(writeCtx, key, id, time.Minute)
 		return nil
@@ -86,36 +204,66 @@ func VideoSnapshotCurrent(ctx context.Context, mode, category string, build func
 	if err != nil {
 		return "", s, ErrVideoDiscoveryUnavailable
 	}
+	putCachedVideoSnapshot(client, id, s)
 	return id, s, nil
 }
-func VideoDeliveryToken(ctx context.Context, ids []uint64) string {
-	if len(ids) == 0 || SC == nil || SC.Redis == nil {
-		return ""
-	}
-	b, _ := json.Marshal(ids)
-	sum := sha256.Sum256(b)
-	token := hex.EncodeToString(sum[:])
-	if SC.Redis.Set(ctx, "feed:video:delivery:"+token, b, 10*time.Minute).Err() != nil {
-		return ""
-	}
-	return token
+
+type videoDeliveryPayload struct {
+	Exp int64    `json:"exp"`
+	IDs []uint64 `json:"ids"`
 }
-func ValidVideoDelivery(ctx context.Context, token string, video uint64) bool {
-	if len(token) != 64 || SC == nil || SC.Redis == nil {
+
+func videoDeliverySecret() []byte {
+	if raw := os.Getenv("VIDEO_DELIVERY_SECRET"); raw != "" {
+		return []byte(raw)
+	}
+	return []byte("live-stream-video-delivery-hmac-v1")
+}
+
+func signVideoDelivery(encoded string) string {
+	mac := hmac.New(sha256.New, videoDeliverySecret())
+	_, _ = mac.Write([]byte(encoded))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
+}
+
+func VideoDeliveryToken(_ context.Context, ids []uint64) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(videoDeliveryPayload{
+		Exp: time.Now().Add(videoDeliveryTTL).Unix(),
+		IDs: ids,
+	})
+	if err != nil {
+		return ""
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(b)
+	return encoded + "." + signVideoDelivery(encoded)
+}
+
+func ValidVideoDelivery(_ context.Context, token string, video uint64) bool {
+	encoded, sig, ok := strings.Cut(token, ".")
+	if !ok || encoded == "" || len(sig) != 32 {
 		return false
 	}
-	if _, err := hex.DecodeString(token); err != nil {
-		return false
-	}
-	b, err := SC.Redis.Get(ctx, "feed:video:delivery:"+token).Bytes()
+	gotSig, err := hex.DecodeString(sig)
 	if err != nil {
 		return false
 	}
-	var ids []uint64
-	if json.Unmarshal(b, &ids) != nil {
+	mac := hmac.New(sha256.New, videoDeliverySecret())
+	_, _ = mac.Write([]byte(encoded))
+	if !hmac.Equal(gotSig, mac.Sum(nil)[:16]) {
 		return false
 	}
-	for _, id := range ids {
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return false
+	}
+	var p videoDeliveryPayload
+	if json.Unmarshal(raw, &p) != nil || time.Now().Unix() > p.Exp {
+		return false
+	}
+	for _, id := range p.IDs {
 		if id == video {
 			return true
 		}

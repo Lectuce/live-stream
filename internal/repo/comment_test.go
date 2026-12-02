@@ -51,7 +51,7 @@ func TestCreateCommentDerivesRootAndReplyUser(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id", "video_id", "root_id", "user_id", "audit_status"}).AddRow(11, 7, 0, 6, "approved"))
 	mock.ExpectQuery("SELECT .* FROM `comments` WHERE id = \\? AND target_type = \\? AND target_id = \\? AND root_id = \\?.*FOR SHARE").WithArgs(uint64(22), "video", uint64(7), uint64(11), 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "video_id", "root_id", "user_id", "audit_status"}).AddRow(22, 7, 11, 8, "approved"))
-	mock.ExpectExec("INSERT INTO `comments`").WithArgs(uint64(7), "video", uint64(7), uint64(9), uint64(11), uint64(22), uint64(8), commentRequestID, "reply", sqlmock.AnyArg(), nil, uint64(1), "pending", "", int64(0)).WillReturnResult(sqlmock.NewResult(33, 1))
+	mock.ExpectExec("INSERT INTO `comments`").WithArgs(uint64(7), "video", uint64(7), uint64(9), uint64(11), uint64(22), uint64(8), commentRequestID, "reply", sqlmock.AnyArg(), nil, uint64(1), "pending", "", int64(0), int64(0)).WillReturnResult(sqlmock.NewResult(33, 1))
 	mock.ExpectCommit()
 	c, err := CreateVideoComment(context.Background(), 7, 9, model.CreateCommentRequest{Content: "reply", ParentID: 22, RequestID: commentRequestID})
 	if err != nil {

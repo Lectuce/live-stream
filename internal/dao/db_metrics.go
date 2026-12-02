@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"os"
+	"strconv"
 	"time"
 
 	"live-stream/internal/model"
@@ -14,8 +16,18 @@ func configureMySQLPool(db *sql.DB, cfg model.MySQLConfig) {
 	if open <= 0 {
 		open = 32
 	}
+	if raw := os.Getenv("MYSQL_MAX_OPEN_CONNS"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			open = n
+		}
+	}
 	if idle < 0 {
 		idle = 0
+	}
+	if raw := os.Getenv("MYSQL_MAX_IDLE_CONNS"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			idle = n
+		}
 	}
 	if idle > open {
 		idle = open

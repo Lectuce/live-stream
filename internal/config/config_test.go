@@ -8,8 +8,11 @@ func TestLoadConfigDecodesDanmakuPolicies(t *testing.T) {
 	t.Cleanup(func() { GlobalConfig = previous })
 
 	cfg := LoadConfig()
-	if cfg.Mysql.MaxOpenConnections != 32 || cfg.Mysql.MaxIdleConnections != 8 || cfg.Mysql.ConnectionMaxLifetimeSeconds != 600 || cfg.Mysql.ConnectionMaxIdleSeconds != 180 {
+	if cfg.Mysql.MaxOpenConnections != 80 || cfg.Mysql.MaxIdleConnections != 32 || cfg.Mysql.ConnectionMaxLifetimeSeconds != 600 || cfg.Mysql.ConnectionMaxIdleSeconds != 180 {
 		t.Fatalf("unexpected mysql pool settings: %+v", cfg.Mysql)
+	}
+	if cfg.Redis.PoolSize != 128 || cfg.Redis.MinIdleConns != 32 {
+		t.Fatalf("unexpected redis pool settings: %+v", cfg.Redis)
 	}
 	if cfg.Danmaku.RecentCache.Size != 1000 || cfg.Danmaku.RecentCache.TTLSeconds != 300 {
 		t.Fatalf("unexpected recent cache config: %+v", cfg.Danmaku.RecentCache)

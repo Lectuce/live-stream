@@ -26,6 +26,7 @@ type Comment struct {
 	AuditStatus   string     `json:"audit_status" gorm:"size:16;not null;default:approved;index:idx_comment_review,priority:1;index:idx_comment_hot,priority:4"`
 	AuditReason   string     `json:"audit_reason" gorm:"size:1000;not null;default:''"`
 	LikeCount     int64      `json:"like_count" gorm:"not null;default:0;index:idx_comment_hot,priority:6"`
+	ReplyCount    int64      `json:"reply_count" gorm:"not null;default:0"`
 }
 
 type CommentView struct {
@@ -33,7 +34,6 @@ type CommentView struct {
 	UserName        string `json:"user_name"`
 	AvatarURL       string `json:"avatar_url"`
 	ReplyToUserName string `json:"reply_to_user_name"`
-	ReplyCount      int64  `json:"reply_count"`
 	Liked           bool   `json:"liked" gorm:"-"`
 }
 

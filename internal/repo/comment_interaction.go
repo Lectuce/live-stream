@@ -17,10 +17,9 @@ var ErrCommentConflict = errors.New("comment version changed")
 
 func publicCommentQuery(db *gorm.DB, kind string, id uint64) *gorm.DB {
 	q := db.Table("comments AS c").Select(`c.id,c.video_id,c.target_type,c.target_id,c.user_id,c.root_id,c.parent_id,c.reply_to_user_id,
-		CASE WHEN c.deleted_at IS NULL THEN c.content ELSE '' END AS content,c.created_at,c.deleted_at,c.version,c.audit_status,c.like_count,
+		CASE WHEN c.deleted_at IS NULL THEN c.content ELSE '' END AS content,c.created_at,c.deleted_at,c.version,c.audit_status,c.like_count,c.reply_count,
 		COALESCE(u.user_name,'已注销用户') AS user_name,COALESCE(u.avatar_url,'') AS avatar_url,
-		COALESCE(ru.user_name,'') AS reply_to_user_name,
-		(SELECT COUNT(*) FROM comments AS r WHERE r.target_type = c.target_type AND r.target_id = c.target_id AND r.root_id = c.id AND r.audit_status = 'approved') AS reply_count`).
+		COALESCE(ru.user_name,'') AS reply_to_user_name`).
 		Joins("LEFT JOIN users AS u ON u.user_id = c.user_id").Joins("LEFT JOIN users AS ru ON ru.user_id = c.reply_to_user_id").
 		Where("c.target_type = ? AND c.target_id = ?", kind, id).
 		Where("c.audit_status = 'approved'").
@@ -103,6 +102,17 @@ func ReviewComment(ctx context.Context, id, actor uint64, req model.ReviewCommen
 		if err := tx.Model(c).Updates(map[string]any{"audit_status": req.Decision, "audit_reason": req.Reason, "version": gorm.Expr("version + 1")}).Error; err != nil {
 			return err
 		}
+		if c.RootID != 0 {
+			if c.AuditStatus != "approved" && req.Decision == "approved" {
+				if err := tx.Model(&model.Comment{}).Where("id = ?", c.RootID).Update("reply_count", gorm.Expr("reply_count + 1")).Error; err != nil {
+					return err
+				}
+			} else if c.AuditStatus == "approved" && req.Decision != "approved" {
+				if err := tx.Model(&model.Comment{}).Where("id = ?", c.RootID).Update("reply_count", gorm.Expr("CASE WHEN reply_count > 0 THEN reply_count - 1 ELSE 0 END")).Error; err != nil {
+					return err
+				}
+			}
+		}
 		if err := QueueNotification(tx, fmt.Sprintf("comment.review:%d:%d:%s", id, req.Version, req.Decision), "comment.review", "comment", id, actor, c.UserID); err != nil {
 			return err
 		}
@@ -113,36 +123,73 @@ func ReviewComment(ctx context.Context, id, actor uint64, req model.ReviewCommen
 	})
 }
 
+func ensurePublicCommentForLike(ctx context.Context, id uint64) (int64, error) {
+	db := dao.SC.Db.WithContext(ctx)
+	var original model.Comment
+	if err := db.Select("id,target_type,target_id,root_id,deleted_at,audit_status,like_count").First(&original, id).Error; err != nil {
+		return 0, err
+	}
+	if original.DeletedAt != nil {
+		return 0, ErrCommentClosed
+	}
+	if original.AuditStatus != "approved" {
+		return 0, gorm.ErrRecordNotFound
+	}
+	if err := publicCommentTarget(db, original.TargetType, original.TargetID, false); err != nil {
+		return 0, err
+	}
+	if original.RootID != 0 {
+		var root model.Comment
+		if err := db.Select("id,deleted_at,audit_status").Where("id = ? AND target_type = ? AND target_id = ? AND root_id = 0", original.RootID, original.TargetType, original.TargetID).First(&root).Error; err != nil {
+			return 0, err
+		}
+		if root.DeletedAt != nil || root.AuditStatus != "approved" {
+			return 0, ErrCommentClosed
+		}
+	}
+	return original.LikeCount, nil
+}
+
 func SetCommentLike(ctx context.Context, id, userID uint64, liked bool) (int64, error) {
-	var count int64
-	err := dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		c, err := lockComment(tx, id, true)
-		if err != nil {
-			return err
-		}
-		if c.AuditStatus != "approved" {
-			return gorm.ErrRecordNotFound
-		}
-		var exists int64
-		if err := tx.Model(&model.CommentLike{}).Where("comment_id = ? AND user_id = ?", id, userID).Count(&exists).Error; err != nil {
-			return err
-		}
-		count = c.LikeCount
-		if liked && exists == 0 {
-			if err := tx.Create(&model.CommentLike{CommentID: id, UserID: userID}).Error; err != nil {
-				return err
+	initialCount, err := ensurePublicCommentForLike(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	count := initialCount
+	err = dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		changed := false
+		if liked {
+			res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.CommentLike{CommentID: id, UserID: userID})
+			if res.Error != nil {
+				return res.Error
 			}
-			count++
-		} else if !liked && exists != 0 {
-			if err := tx.Where("comment_id = ? AND user_id = ?", id, userID).Delete(&model.CommentLike{}).Error; err != nil {
-				return err
+			if res.RowsAffected > 0 {
+				changed = true
+				upd := tx.Model(&model.Comment{}).Where("id = ? AND deleted_at IS NULL AND audit_status = 'approved'", id).Update("like_count", gorm.Expr("like_count + 1"))
+				if upd.Error != nil {
+					return upd.Error
+				}
+				if upd.RowsAffected == 0 {
+					return ErrCommentClosed
+				}
 			}
-			count = max(0, count-1)
 		} else {
+			res := tx.Where("comment_id = ? AND user_id = ?", id, userID).Delete(&model.CommentLike{})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected > 0 {
+				changed = true
+				upd := tx.Model(&model.Comment{}).Where("id = ?", id).Update("like_count", gorm.Expr("CASE WHEN like_count > 0 THEN like_count - 1 ELSE 0 END"))
+				if upd.Error != nil {
+					return upd.Error
+				}
+			}
+		}
+		if !changed {
 			return nil
 		}
-		// The comment lock serializes relationship and counter changes. No full COUNT on the hot write path.
-		return tx.Model(c).Update("like_count", count).Error
+		return tx.Model(&model.Comment{}).Select("like_count").Where("id = ?", id).Scan(&count).Error
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return count, err
 }

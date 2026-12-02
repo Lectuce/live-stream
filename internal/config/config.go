@@ -5,6 +5,7 @@ import (
 	"live-stream/internal/model"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/spf13/viper"
 )
@@ -38,10 +39,12 @@ func LoadConfig() *model.Config {
 	configPath := filepath.Join(root, "config", "config.yaml")
 	v := viper.New()
 	v.SetConfigFile(configPath)
-	v.SetDefault("mysql.max_open_connections", 32)
-	v.SetDefault("mysql.max_idle_connections", 8)
+	v.SetDefault("mysql.max_open_connections", 80)
+	v.SetDefault("mysql.max_idle_connections", 32)
 	v.SetDefault("mysql.connection_max_lifetime_seconds", 600)
 	v.SetDefault("mysql.connection_max_idle_seconds", 180)
+	v.SetDefault("redis.pool_size", 128)
+	v.SetDefault("redis.min_idle_conns", 32)
 	v.SetDefault("danmaku.hot_room.enter_windows", 3)
 	v.SetDefault("danmaku.hot_room.exit_windows", 5)
 	v.SetDefault("danmaku.hot_room.hold_seconds", 10)
@@ -112,6 +115,15 @@ func LoadConfig() *model.Config {
 	return GlobalConfig
 }
 
+func envPositiveInt(key string, fallback int) int {
+	if raw := os.Getenv(key); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return fallback
+}
+
 // ReplaySettings supplies positive defaults for programmatic configurations too.
 func ReplaySettings() model.ReplayConfig {
 	var c model.ReplayConfig
@@ -139,6 +151,12 @@ func ReplaySettings() model.ReplayConfig {
 	if c.MaxMysqlInflight <= 0 {
 		c.MaxMysqlInflight = 2
 	}
+	c.MaxInflight = envPositiveInt("REPLAY_MAX_INFLIGHT", c.MaxInflight)
+	c.MaxInflightPerRoom = envPositiveInt("REPLAY_MAX_INFLIGHT_PER_ROOM", c.MaxInflightPerRoom)
+	c.RequestsPerSecond = envPositiveInt("REPLAY_RPS", c.RequestsPerSecond)
+	c.Burst = envPositiveInt("REPLAY_BURST", c.Burst)
+	c.TimeoutMilliseconds = envPositiveInt("REPLAY_TIMEOUT_MS", c.TimeoutMilliseconds)
+	c.MaxMysqlInflight = envPositiveInt("REPLAY_MAX_MYSQL_INFLIGHT", c.MaxMysqlInflight)
 
 	return c
 }

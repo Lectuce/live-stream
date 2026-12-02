@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"live-stream/internal/config"
 	"live-stream/internal/model"
+	"os"
 	"strconv"
 	"time"
 
@@ -13,14 +14,36 @@ import (
 
 const DanmuChannel = "live:danmu:broadcast"
 
+func envPositiveInt(key string, fallback int) int {
+	if raw := os.Getenv(key); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return fallback
+}
+
 func InitRedis() {
 	cfg := config.GlobalConfig
+	poolSize := cfg.Redis.PoolSize
+	if poolSize <= 0 {
+		poolSize = 128
+	}
+	poolSize = envPositiveInt("REDIS_POOL_SIZE", poolSize)
+	minIdle := cfg.Redis.MinIdleConns
+	if minIdle <= 0 {
+		minIdle = 32
+	}
+	minIdle = min(envPositiveInt("REDIS_MIN_IDLE_CONNS", minIdle), poolSize)
 	Rdb := redis.NewClient(&redis.Options{
 		ContextTimeoutEnabled: true,
 		Addr:                  cfg.Redis.Addr,
 		Password:              cfg.Redis.Password,
 		DB:                    cfg.Redis.DB,
 		Username:              cfg.Redis.Username,
+		PoolSize:              poolSize,
+		MinIdleConns:          minIdle,
+		PoolTimeout:           2 * time.Second,
 	})
 	err := Rdb.Ping(context.Background()).Err()
 	if err != nil {

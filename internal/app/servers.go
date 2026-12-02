@@ -22,7 +22,14 @@ import (
 )
 
 func newHTTPServer(hub *ws.Hub) (*http.Server, error) {
-	router := gin.Default()
+	if os.Getenv("GIN_MODE") == "" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	router := gin.New()
+	if os.Getenv("HTTP_ACCESS_LOG") == "1" {
+		router.Use(gin.Logger())
+	}
+	router.Use(gin.Recovery())
 	if err := router.SetTrustedProxies([]string{"127.0.0.1", "::1"}); err != nil {
 		return nil, fmt.Errorf("configure trusted proxies: %w", err)
 	}

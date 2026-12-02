@@ -111,31 +111,35 @@ func TestCommentLikesAreDerivedFromUniqueRelations(t *testing.T) {
 	for _, scenario := range []string{"first like", "duplicate like", "cancel", "duplicate cancel"} {
 		t.Run(scenario, func(t *testing.T) {
 			mock := communityDB(t)
-			mock.ExpectBegin()
-			exists := int64(0)
+			initialLikes := int64(0)
 			if scenario == "duplicate like" || scenario == "cancel" {
-				exists = 1
+				initialLikes = 1
 			}
 			rows := func() *sqlmock.Rows {
-				return sqlmock.NewRows([]string{"id", "target_type", "target_id", "audit_status", "like_count"}).AddRow(5, "video", 7, "approved", exists)
+				return sqlmock.NewRows([]string{"id", "target_type", "target_id", "root_id", "audit_status", "like_count"}).AddRow(5, "video", 7, 0, "approved", initialLikes)
 			}
-			mock.ExpectQuery("SELECT .* FROM `comments`.*LIMIT").WithArgs(uint64(5), 1).WillReturnRows(rows())
-			expectCommentVideo(mock, true, true)
-			mock.ExpectQuery("SELECT .* FROM `comments`.*FOR UPDATE").WithArgs(uint64(5), 1).WillReturnRows(rows())
-			mock.ExpectQuery("SELECT count.* FROM `comment_likes` WHERE comment_id = \\? AND user_id = \\?").WithArgs(uint64(5), uint64(9)).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(exists))
+			mock.ExpectQuery("SELECT id,target_type,target_id,root_id,deleted_at,audit_status,like_count FROM `comments` WHERE `comments`.`id` = \\?.*LIMIT \\?").WithArgs(uint64(5), 1).WillReturnRows(rows())
+			expectCommentVideo(mock, true, false)
+
 			liked := scenario == "first like" || scenario == "duplicate like"
 			count := int64(0)
 			if liked {
 				count = 1
 			}
-			if scenario == "first like" {
-				mock.ExpectExec("INSERT INTO `comment_likes`").WithArgs(uint64(5), uint64(9), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
-			}
-			if scenario == "cancel" {
+			mock.ExpectBegin()
+			switch scenario {
+			case "first like":
+				mock.ExpectExec("INSERT INTO `comment_likes`.*ON DUPLICATE KEY UPDATE").WithArgs(uint64(5), uint64(9), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectExec("UPDATE `comments` SET `like_count`=like_count \\+ 1 WHERE id = \\? AND deleted_at IS NULL AND audit_status = 'approved'").WithArgs(uint64(5)).WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectQuery("SELECT `like_count` FROM `comments` WHERE id = \\?").WithArgs(uint64(5)).WillReturnRows(sqlmock.NewRows([]string{"like_count"}).AddRow(count))
+			case "duplicate like":
+				mock.ExpectExec("INSERT INTO `comment_likes`.*ON DUPLICATE KEY UPDATE").WithArgs(uint64(5), uint64(9), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 0))
+			case "cancel":
 				mock.ExpectExec("DELETE FROM `comment_likes` WHERE comment_id = \\? AND user_id = \\?").WithArgs(uint64(5), uint64(9)).WillReturnResult(sqlmock.NewResult(0, 1))
-			}
-			if scenario == "first like" || scenario == "cancel" {
-				mock.ExpectExec("UPDATE `comments` SET `like_count`=\\? WHERE `id` = \\?").WithArgs(count, uint64(5)).WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectExec("UPDATE `comments` SET `like_count`=CASE WHEN like_count > 0 THEN like_count - 1 ELSE 0 END WHERE id = \\?").WithArgs(uint64(5)).WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectQuery("SELECT `like_count` FROM `comments` WHERE id = \\?").WithArgs(uint64(5)).WillReturnRows(sqlmock.NewRows([]string{"like_count"}).AddRow(count))
+			case "duplicate cancel":
+				mock.ExpectExec("DELETE FROM `comment_likes` WHERE comment_id = \\? AND user_id = \\?").WithArgs(uint64(5), uint64(9)).WillReturnResult(sqlmock.NewResult(0, 0))
 			}
 			mock.ExpectCommit()
 			got, err := SetCommentLike(context.Background(), 5, 9, liked)
@@ -151,9 +155,7 @@ func TestPendingCommentsCannotBeLikedOrReported(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			mock := communityDB(t)
 			if action == "like" {
-				mock.ExpectBegin()
-				expectInteractionLock(mock, "pending", true)
-				mock.ExpectRollback()
+				mock.ExpectQuery("SELECT id,target_type,target_id,root_id,deleted_at,audit_status,like_count FROM `comments` WHERE `comments`.`id` = \\?.*LIMIT \\?").WithArgs(uint64(5), 1).WillReturnRows(interactionRow("pending"))
 			} else {
 				mock.ExpectQuery("SELECT .* FROM `comments`.*LIMIT").WithArgs(uint64(5), 1).WillReturnRows(interactionRow("pending"))
 				mock.ExpectQuery("SELECT .* FROM comments AS c.*c.audit_status.*c.id.*").WillReturnRows(sqlmock.NewRows([]string{"id"}))
@@ -173,11 +175,9 @@ func TestPendingCommentsCannotBeLikedOrReported(t *testing.T) {
 
 func TestHiddenRootBlocksChildInteractions(t *testing.T) {
 	mock := communityDB(t)
-	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT .* FROM `comments` WHERE `comments`.`id` = \\?.*LIMIT \\?").WithArgs(uint64(5), 1).WillReturnRows(sqlmock.NewRows([]string{"id", "target_type", "target_id", "root_id"}).AddRow(5, "video", 7, 2))
-	expectCommentVideo(mock, true, true)
-	mock.ExpectQuery("SELECT .* FROM `comments` WHERE id = \\? AND target_type = \\? AND target_id = \\? AND root_id = 0.*FOR UPDATE").WithArgs(uint64(2), "video", uint64(7), 1).WillReturnRows(sqlmock.NewRows([]string{"id", "audit_status"}).AddRow(2, "hidden"))
-	mock.ExpectRollback()
+	mock.ExpectQuery("SELECT id,target_type,target_id,root_id,deleted_at,audit_status,like_count FROM `comments` WHERE `comments`.`id` = \\?.*LIMIT \\?").WithArgs(uint64(5), 1).WillReturnRows(sqlmock.NewRows([]string{"id", "target_type", "target_id", "root_id", "audit_status"}).AddRow(5, "video", 7, 2, "approved"))
+	expectCommentVideo(mock, true, false)
+	mock.ExpectQuery("SELECT id,deleted_at,audit_status FROM `comments` WHERE id = \\? AND target_type = \\? AND target_id = \\? AND root_id = 0.*LIMIT \\?").WithArgs(uint64(2), "video", uint64(7), 1).WillReturnRows(sqlmock.NewRows([]string{"id", "audit_status"}).AddRow(2, "hidden"))
 	_, err := SetCommentLike(context.Background(), 5, 9, true)
 	if !errors.Is(err, ErrCommentClosed) {
 		t.Fatal(err)
