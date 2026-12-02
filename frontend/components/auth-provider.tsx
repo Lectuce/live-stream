@@ -17,19 +17,60 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function userCacheKey(apiBase: string): string {
+  return `live-stream-auth-user:${apiBase}`;
+}
+
+function readCachedUser(apiBase: string): User | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(userCacheKey(apiBase));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as User | null;
+    return parsed && typeof parsed.user_id === 'number' && parsed.user_id > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedUser(apiBase: string, user: User | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (user) {
+      window.localStorage.setItem(userCacheKey(apiBase), JSON.stringify(user));
+    } else {
+      window.localStorage.removeItem(userCacheKey(apiBase));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [apiBase, setApiBase] = useState(() => defaultApiBase());
 
   const refresh = useCallback(async () => {
-    setLoading(true);
+    const cached = readCachedUser(apiBase);
+    if (cached) {
+      setUser(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     try {
       const result = await api.me(apiBase);
       setUser(result.data);
+      writeCachedUser(apiBase, result.data);
     } catch (error) {
       if (error instanceof ApiError && error.status !== 401 && error.status !== 0) console.warn(error.message);
-      setUser(null);
+      if (error instanceof ApiError && error.status === 401) {
+        setUser(null);
+        writeCachedUser(apiBase, null);
+      } else if (!cached) {
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -51,15 +92,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     login: async (email, password) => {
       const result = await api.login(apiBase, email, password);
       setUser(result.data);
+      writeCachedUser(apiBase, result.data);
     },
     register: async (username, email, password) => {
       await api.register(apiBase, username, email, password);
       const result = await api.login(apiBase, email, password);
       setUser(result.data);
+      writeCachedUser(apiBase, result.data);
     },
     logout: async () => {
       await api.logout(apiBase);
       setUser(null);
+      writeCachedUser(apiBase, null);
     },
   }), [apiBase, loading, refresh, user]);
 

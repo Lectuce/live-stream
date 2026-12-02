@@ -98,7 +98,7 @@ export function VideoDiscovery({
   mode?: VideoFeedMode;
   category?: string;
 }) {
-  const { apiBase, user } = useAuth();
+  const { apiBase } = useAuth();
   useEffect(() => {
     if (
       window.location.pathname === '/' &&
@@ -129,7 +129,7 @@ export function VideoDiscovery({
         </section>
         <DiscoveryNavigation mode={mode} category={category} />
         <DiscoveryGrid
-          key={`${apiBase}:${user?.user_id}:${mode}:${category}`}
+          key={`${apiBase}:${mode}:${category}`}
           mode={mode}
           category={category}
         />

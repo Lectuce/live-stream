@@ -149,7 +149,7 @@ func GetMe(c *gin.Context) {
 		})
 		return
 	}
-	user, err := service.GetUserByID(c, uid)
+	user, err := service.GetUserByID(c.Request.Context(), uid)
 	if err != nil {
 		log.Printf("getme failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{
