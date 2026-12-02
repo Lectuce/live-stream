@@ -49,3 +49,43 @@ func TestBoundedCandidatesUsesProductionLimit(t *testing.T) {
 		t.Fatalf("got %d candidates", len(got))
 	}
 }
+
+func TestSweepEvaluationAndBestStepSelection(t *testing.T) {
+	okStep := evaluateSweepStep(100, httpBenchResult{
+		Requests:     500,
+		RequestsPerS: 620,
+		ErrorRate:    0,
+		Latency:      latencySummary{Count: 500, P99MS: 480},
+	}, 1000, 0.01)
+	if !okStep.Passed {
+		t.Fatalf("expected c=100 step to pass, got failure=%s", okStep.FailureWhy)
+	}
+
+	okHigherStep := evaluateSweepStep(200, httpBenchResult{
+		Requests:     600,
+		RequestsPerS: 590,
+		ErrorRate:    0.005,
+		Latency:      latencySummary{Count: 597, P99MS: 920},
+	}, 1000, 0.01)
+	if !okHigherStep.Passed {
+		t.Fatalf("expected c=200 step to pass, got failure=%s", okHigherStep.FailureWhy)
+	}
+
+	breachStep := evaluateSweepStep(300, httpBenchResult{
+		Requests:     900,
+		RequestsPerS: 540,
+		ErrorRate:    0.02,
+		Latency:      latencySummary{Count: 882, P99MS: 1250},
+	}, 1000, 0.01)
+	if breachStep.Passed || breachStep.FailureWhy == "" {
+		t.Fatalf("expected c=300 step to fail with reason, got %+v", breachStep)
+	}
+
+	summary := summarizeSweepTarget("root_comment_list", []sweepStepResult{okStep, okHigherStep, breachStep}, breachStep.FailureWhy)
+	if summary.MaxConcurrency != 200 || summary.MaxConcRPS != 590 {
+		t.Fatalf("expected max concurrency 200 (rps 590), got %+v", summary)
+	}
+	if summary.PeakPassingRPS != 620 || summary.PeakPassingConc != 100 {
+		t.Fatalf("expected peak passing RPS 620 at c=100, got %+v", summary)
+	}
+}

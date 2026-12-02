@@ -9,14 +9,81 @@ import (
 	"live-stream/internal/dao"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
+	"sync"
 	"time"
 )
 
 const (
-	hotLiveFeedCursorVersion = 1
-	hotLiveFeedCandidates    = 500
-	hotLiveFeedSnapshotTTL   = 5 * time.Minute
+	hotLiveFeedCursorVersion    = 1
+	hotLiveFeedCandidates       = 500
+	hotLiveFeedSnapshotTTL      = 5 * time.Minute
+	hotLiveCurrentSnapshotTTL   = 3 * time.Second
 )
+
+type liveSnapshotFlight struct {
+	done       chan struct{}
+	snapshotID string
+	roomIDs    []uint64
+	err        error
+}
+
+var (
+	liveSnapshotMu     sync.Mutex
+	liveSnapshotActive *liveSnapshotFlight
+)
+
+func loadOrBuildHotLiveSnapshot(ctx context.Context) (string, []uint64, error) {
+	if currentID, err := dao.ReadCurrentLiveFeedSnapshotID(ctx); err == nil && currentID != "" {
+		if ids, readErr := dao.ReadLiveFeedSnapshot(ctx, currentID); readErr == nil {
+			return currentID, ids, nil
+		}
+	}
+
+	liveSnapshotMu.Lock()
+	if call := liveSnapshotActive; call != nil {
+		liveSnapshotMu.Unlock()
+		select {
+		case <-call.done:
+			return call.snapshotID, call.roomIDs, call.err
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		}
+	}
+	call := &liveSnapshotFlight{done: make(chan struct{})}
+	liveSnapshotActive = call
+	liveSnapshotMu.Unlock()
+
+	buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	defer func() {
+		close(call.done)
+		liveSnapshotMu.Lock()
+		if liveSnapshotActive == call {
+			liveSnapshotActive = nil
+		}
+		liveSnapshotMu.Unlock()
+	}()
+
+	rooms, err := repo.SelectRankedRooms(buildCtx, hotLiveFeedCandidates)
+	if err != nil {
+		call.err = fmt.Errorf("select rooms error")
+		return "", nil, call.err
+	}
+	roomIDs := make([]uint64, 0, len(rooms))
+	for _, room := range rooms {
+		roomIDs = append(roomIDs, room.RoomID)
+	}
+	snapshotID, err := dao.CreateLiveFeedSnapshot(buildCtx, roomIDs, hotLiveFeedSnapshotTTL)
+	if err != nil {
+		call.err = fmt.Errorf("create snapshot error")
+		return "", nil, call.err
+	}
+	_ = dao.WriteCurrentLiveFeedSnapshotID(buildCtx, snapshotID, hotLiveCurrentSnapshotTTL)
+	call.snapshotID = snapshotID
+	call.roomIDs = roomIDs
+	return snapshotID, roomIDs, nil
+}
 
 var (
 	ErrInvalidFeedCursor   = errors.New("invalid feed cursor")
@@ -41,18 +108,10 @@ func GetHotLiveFeed(ctx context.Context, cursorText string, limit int) (*model.L
 	var offset int
 
 	if cursorText == "" {
-		rooms, err := repo.SelectRankedRooms(ctx, hotLiveFeedCandidates)
+		var err error
+		snapshotID, roomIDs, err = loadOrBuildHotLiveSnapshot(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("select rooms error")
-		}
-		roomIDs = make([]uint64, 0, len(rooms))
-		for _, room := range rooms {
-			roomIDs = append(roomIDs, room.RoomID)
-		}
-
-		snapshotID, err = dao.CreateLiveFeedSnapshot(ctx, roomIDs, hotLiveFeedSnapshotTTL)
-		if err != nil {
-			return nil, fmt.Errorf("create snapshot error")
+			return nil, err
 		}
 
 	} else {

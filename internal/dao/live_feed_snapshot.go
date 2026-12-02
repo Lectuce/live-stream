@@ -15,9 +15,24 @@ type LiveFeedSnapshot struct {
 	RoomIDs []uint64 `json:"room_ids"`
 }
 
-const liveFeedSnapshotPrefix = "feed:live:hot:"
+const (
+	liveFeedSnapshotPrefix  = "feed:live:hot:"
+	liveFeedCurrentSnapshot = "feed:live:hot:current"
+)
 
 var ErrLiveFeedSnapshotNotFound = errors.New("live feed snapshot not found")
+
+func ReadCurrentLiveFeedSnapshotID(ctx context.Context) (string, error) {
+	id, err := SC.Redis.Get(ctx, liveFeedCurrentSnapshot).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", nil
+	}
+	return id, err
+}
+
+func WriteCurrentLiveFeedSnapshotID(ctx context.Context, snapshotID string, ttl time.Duration) error {
+	return SC.Redis.Set(ctx, liveFeedCurrentSnapshot, snapshotID, ttl).Err()
+}
 
 func CreateLiveFeedSnapshot(ctx context.Context, roomIDs []uint64, ttl time.Duration) (string, error) {
 

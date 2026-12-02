@@ -30,6 +30,8 @@ func main() {
 		result, err = runReview(os.Args[2:])
 	case "community":
 		result, err = runCommunity(os.Args[2:])
+	case "sweep":
+		result, err = runSweep(os.Args[2:])
 	case "suite":
 		result, err = runSuite(os.Args[2:])
 	case "help", "-h", "--help":
@@ -67,6 +69,7 @@ Commands:
   feed         Verify static/dynamic Feed dup/miss rates & benchmark 100-concurrency page-1 vs next-page
   review       Measure 1,000-round stale/concurrent video review accuracy & upload/review/publish stages
   community    Verify 100x idempotency, chaos like/unlike DB truth & separated 100~500 RW P95
+  sweep        Sweep increasing concurrency steps per endpoint to find max concurrency & RPS within P99 SLA
   suite        Run warmup + >=3 rounds across suites and save 4-condition JSON/Markdown report
   cleanup      Remove only the IDs and Redis sessions recorded in a seed manifest`)
 }
