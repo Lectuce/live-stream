@@ -123,6 +123,91 @@ func ReviewComment(ctx context.Context, id, actor uint64, req model.ReviewCommen
 	})
 }
 
+func EnsurePublicCommentForLike(ctx context.Context, id uint64) error {
+	_, err := ensurePublicCommentForLike(ctx, id)
+	return err
+}
+
+func CommentLikeInitialState(ctx context.Context, id, userID uint64) (int64, bool, error) {
+	db := dao.SC.Db.WithContext(ctx)
+	var c model.Comment
+	if err := db.Select("like_count").First(&c, id).Error; err != nil {
+		return 0, false, err
+	}
+	var exists int64
+	if err := db.Model(&model.CommentLike{}).Where("comment_id = ? AND user_id = ?", id, userID).Count(&exists).Error; err != nil {
+		return 0, false, err
+	}
+	return c.LikeCount, exists > 0, nil
+}
+
+type CommentLikeBatchItem struct {
+	CommentID uint64 `json:"comment_id"`
+	UserID    uint64 `json:"user_id"`
+	Liked     bool   `json:"liked"`
+}
+
+// FoldCommentLikeBatch collapses duplicate (comment_id, user_id) transitions in
+// arrival order so each relation is written at most once per batch transaction.
+func FoldCommentLikeBatch(items []CommentLikeBatchItem) ([]CommentLikeBatchItem, []uint64) {
+	type key struct{ cid, uid uint64 }
+	finalState := make(map[key]bool, len(items))
+	commentSeen := make(map[uint64]bool, len(items))
+	commentIDs := make([]uint64, 0, len(items))
+	for _, it := range items {
+		if it.CommentID == 0 || it.UserID == 0 {
+			continue
+		}
+		finalState[key{it.CommentID, it.UserID}] = it.Liked
+		if !commentSeen[it.CommentID] {
+			commentSeen[it.CommentID] = true
+			commentIDs = append(commentIDs, it.CommentID)
+		}
+	}
+	folded := make([]CommentLikeBatchItem, 0, len(finalState))
+	for k, liked := range finalState {
+		folded = append(folded, CommentLikeBatchItem{CommentID: k.cid, UserID: k.uid, Liked: liked})
+	}
+	return folded, commentIDs
+}
+
+func PersistCommentLikeBatch(ctx context.Context, items []CommentLikeBatchItem) error {
+	folded, commentIDs := FoldCommentLikeBatch(items)
+	if len(folded) == 0 || len(commentIDs) == 0 {
+		return nil
+	}
+	inserts := make([]model.CommentLike, 0, len(folded))
+	deletePairs := make([][]uint64, 0, len(folded))
+	for _, it := range folded {
+		if it.Liked {
+			inserts = append(inserts, model.CommentLike{CommentID: it.CommentID, UserID: it.UserID})
+		} else {
+			deletePairs = append(deletePairs, []uint64{it.CommentID, it.UserID})
+		}
+	}
+	return dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if len(inserts) > 0 {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&inserts).Error; err != nil {
+				return err
+			}
+		}
+		if len(deletePairs) > 0 {
+			if err := tx.Where("(comment_id, user_id) IN ?", deletePairs).Delete(&model.CommentLike{}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Exec(`UPDATE comments c
+LEFT JOIN (
+	SELECT comment_id, COUNT(*) AS cnt
+	FROM comment_likes
+	WHERE comment_id IN ?
+	GROUP BY comment_id
+) s ON s.comment_id = c.id
+SET c.like_count = COALESCE(s.cnt, 0)
+WHERE c.id IN ?`, commentIDs, commentIDs).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
 func ensurePublicCommentForLike(ctx context.Context, id uint64) (int64, error) {
 	db := dao.SC.Db.WithContext(ctx)
 	var original model.Comment

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"live-stream/internal/model"
 )
@@ -44,7 +45,6 @@ func TestCreateCommentDerivesRootAndReplyUser(t *testing.T) {
 	mock := communityDB(t)
 	mock.ExpectBegin()
 	expectCommentVideo(mock, true, true)
-	expectNoPriorComment(mock)
 	mock.ExpectQuery("SELECT .* FROM `comments` WHERE id = \\? AND target_type = \\? AND target_id = \\?.*LIMIT \\?").WithArgs(uint64(22), "video", uint64(7), 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "video_id", "root_id", "user_id", "audit_status"}).AddRow(22, 7, 11, 8, "approved"))
 	mock.ExpectQuery("SELECT .* FROM `comments` WHERE id = \\? AND target_type = \\? AND target_id = \\? AND root_id = 0.*FOR UPDATE").WithArgs(uint64(11), "video", uint64(7), 1).
@@ -68,7 +68,6 @@ func TestCrossVideoAndDeletedThreadRejectReplies(t *testing.T) {
 			mock := communityDB(t)
 			mock.ExpectBegin()
 			expectCommentVideo(mock, true, true)
-			expectNoPriorComment(mock)
 			parentRows := sqlmock.NewRows([]string{"id", "video_id", "root_id", "user_id"})
 			if scenario != "cross video" {
 				parentRows.AddRow(22, 7, 11, 8)
@@ -103,12 +102,10 @@ func TestCommentRetryDoesNotInsertAgain(t *testing.T) {
 			mock := communityDB(t)
 			mock.ExpectBegin()
 			expectCommentVideo(mock, true, true)
-			mock.ExpectQuery("SELECT .* FROM `comments` WHERE user_id.*request_id.*").WillReturnRows(sqlmock.NewRows([]string{"id", "target_type", "target_id", "user_id", "parent_id", "content"}).AddRow(5, "video", 7, 9, 0, "same"))
-			if content == "same" {
-				mock.ExpectCommit()
-			} else {
-				mock.ExpectRollback()
-			}
+			mock.ExpectExec("INSERT INTO `comments`").WillReturnError(&mysql.MySQLError{Number: 1062})
+			mock.ExpectRollback()
+			mock.ExpectQuery("SELECT .* FROM `comments` WHERE user_id = \\? AND request_id = \\? LIMIT \\?").WithArgs(uint64(9), commentRequestID, 1).
+				WillReturnRows(sqlmock.NewRows([]string{"id", "target_type", "target_id", "user_id", "parent_id", "content"}).AddRow(5, "video", 7, 9, 0, "same"))
 			c, err := CreateVideoComment(context.Background(), 7, 9, model.CreateCommentRequest{Content: content, RequestID: commentRequestID})
 			if content == "same" {
 				if err != nil || c.ID != 5 {

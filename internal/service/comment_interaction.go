@@ -6,19 +6,27 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 	"live-stream/internal/dao"
+	"live-stream/internal/kafka"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
 )
 
+var commentLikeMetaCache = newTTLPageCache(5*time.Second, 4096, func(ok bool) bool { return ok })
+
 func validCommentText(value string, max int) bool {
 	return utf8.ValidString(value) && utf8.RuneCountInString(value) > 0 && utf8.RuneCountInString(value) <= max
+}
+
+func invalidateCommentCaches(id uint64) {
+	if dao.SC == nil {
+		return
+	}
+	commentLikeMetaCache.invalidateKey(dao.SC.Db, dao.SC.Redis, fmt.Sprint(id))
 }
 
 func EditComment(ctx context.Context, id, actor uint64, req model.EditCommentRequest) error {
@@ -26,7 +34,11 @@ func EditComment(ctx context.Context, id, actor uint64, req model.EditCommentReq
 	if req.Version == 0 || !validCommentText(req.Content, 2000) {
 		return ErrCommentInput
 	}
-	return repo.EditComment(ctx, id, actor, req)
+	if err := repo.EditComment(ctx, id, actor, req); err != nil {
+		return err
+	}
+	invalidateCommentCaches(id)
+	return nil
 }
 
 func ReviewComment(ctx context.Context, id, actor uint64, req model.ReviewCommentRequest) error {
@@ -35,7 +47,56 @@ func ReviewComment(ctx context.Context, id, actor uint64, req model.ReviewCommen
 		(!validCommentText(req.Reason, 1000) && !(req.Decision == "approved" && req.Reason == "")) {
 		return ErrCommentInput
 	}
-	return repo.ReviewComment(ctx, id, actor, req)
+	if err := repo.ReviewComment(ctx, id, actor, req); err != nil {
+		return err
+	}
+	invalidateCommentCaches(id)
+	return nil
+}
+
+func DeleteComment(ctx context.Context, targetType string, targetID, commentID, userID uint64) error {
+	if err := repo.DeleteComment(ctx, targetType, targetID, commentID, userID); err != nil {
+		return err
+	}
+	invalidateCommentCaches(commentID)
+	return nil
+}
+
+func SetCommentLike(ctx context.Context, id, userID uint64, liked bool) (int64, error) {
+	if dao.SC != nil && dao.SC.Redis != nil && kafka.CommentLikeProducerReady() {
+		var ok bool
+		var err error
+		if dao.SC.Db != nil {
+			ok, err = commentLikeMetaCache.getOrLoad(ctx, dao.SC.Db, dao.SC.Redis, fmt.Sprint(id), func() (bool, error) {
+				if err := repo.EnsurePublicCommentForLike(ctx, id); err != nil {
+					return false, err
+				}
+				return true, nil
+			})
+		} else {
+			err = repo.EnsurePublicCommentForLike(ctx, id)
+			ok = err == nil
+		}
+		if err != nil || !ok {
+			return 0, err
+		}
+		changed, newCount, cacheErr := dao.ApplyCommentLikeCache(ctx, id, userID, liked, func(c context.Context) (int64, bool, error) {
+			return repo.CommentLikeInitialState(c, id, userID)
+		})
+		if cacheErr == nil {
+			if !changed {
+				return newCount, nil
+			}
+			if sendErr := kafka.SendCommentLikeEvent(ctx, repo.CommentLikeBatchItem{
+				CommentID: id,
+				UserID:    userID,
+				Liked:     liked,
+			}); sendErr == nil {
+				return newCount, nil
+			}
+		}
+	}
+	return repo.SetCommentLike(ctx, id, userID, liked)
 }
 
 func ReportComment(ctx context.Context, id, actor uint64, reason string) error {
@@ -84,102 +145,13 @@ func decodeHotCommentCursor(text, kind string, targetID uint64) (hotCommentCurso
 
 const publicCommentFirstPageTTL = 2 * time.Second
 
-type cachedCommentPage struct {
-	page      model.CommentPage
-	expiresAt time.Time
-}
-
-type commentPageFlightCall struct {
-	done chan struct{}
-	page *model.CommentPage
-	err  error
-}
-
-var (
-	commentPageCacheMu sync.RWMutex
-	commentPageCacheDB *gorm.DB
-	commentPageCache   = make(map[string]cachedCommentPage)
-
-	commentPageFlightMu sync.Mutex
-	commentPageFlightDB *gorm.DB
-	commentPageFlights  = make(map[string]*commentPageFlightCall)
-)
-
-func cloneCommentPage(p model.CommentPage) *model.CommentPage {
-	cp := p
+var commentFirstPageCache = newTTLPageCache(publicCommentFirstPageTTL, 512, func(p *model.CommentPage) *model.CommentPage {
+	if p == nil {
+		return nil
+	}
+	cp := *p
 	return &cp
-}
-
-func loadOrCachePublicCommentFirstPage(ctx context.Context, key string, loader func() (*model.CommentPage, error)) (*model.CommentPage, error) {
-	if dao.SC == nil || dao.SC.Db == nil {
-		return loader()
-	}
-	db := dao.SC.Db
-	now := time.Now()
-	commentPageCacheMu.RLock()
-	if commentPageCacheDB == db {
-		if entry, ok := commentPageCache[key]; ok && !now.After(entry.expiresAt) {
-			commentPageCacheMu.RUnlock()
-			return cloneCommentPage(entry.page), nil
-		}
-	}
-	commentPageCacheMu.RUnlock()
-
-	commentPageFlightMu.Lock()
-	if commentPageFlightDB != db {
-		commentPageFlightDB = db
-		commentPageFlights = make(map[string]*commentPageFlightCall)
-	}
-	if existing, ok := commentPageFlights[key]; ok {
-		commentPageFlightMu.Unlock()
-		select {
-		case <-existing.done:
-			if existing.err != nil {
-				return nil, existing.err
-			}
-			return cloneCommentPage(*existing.page), nil
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	call := &commentPageFlightCall{done: make(chan struct{})}
-	commentPageFlights[key] = call
-	commentPageFlightMu.Unlock()
-
-	defer func() {
-		commentPageFlightMu.Lock()
-		delete(commentPageFlights, key)
-		commentPageFlightMu.Unlock()
-		close(call.done)
-	}()
-
-	call.page, call.err = loader()
-	if call.err != nil {
-		return nil, call.err
-	}
-	commentPageCacheMu.Lock()
-	if commentPageCacheDB != db {
-		commentPageCacheDB = db
-		commentPageCache = make(map[string]cachedCommentPage)
-	}
-	if len(commentPageCache) >= 512 {
-		now = time.Now()
-		for k, v := range commentPageCache {
-			if now.After(v.expiresAt) {
-				delete(commentPageCache, k)
-			}
-		}
-		if len(commentPageCache) >= 512 {
-			commentPageCache = make(map[string]cachedCommentPage)
-		}
-	}
-	commentPageCache[key] = cachedCommentPage{
-		page:      *call.page,
-		expiresAt: time.Now().Add(publicCommentFirstPageTTL),
-	}
-	commentPageCacheMu.Unlock()
-	return cloneCommentPage(*call.page), nil
-}
+})
 
 func GetCommentPage(ctx context.Context, kind string, targetID, rootID, viewer uint64, sort, value string, limit int) (*model.CommentPage, error) {
 	if limit < 1 || limit > 50 {
@@ -187,9 +159,12 @@ func GetCommentPage(ctx context.Context, kind string, targetID, rootID, viewer u
 	}
 	if viewer == 0 && sort == "latest" && value == "" {
 		key := fmt.Sprintf("%s:%d:%d:%d", kind, targetID, rootID, limit)
-		return loadOrCachePublicCommentFirstPage(ctx, key, func() (*model.CommentPage, error) {
-			return ListComments(ctx, kind, targetID, rootID, value, limit)
-		})
+		if dao.SC != nil && dao.SC.Db != nil {
+			return commentFirstPageCache.getOrLoad(ctx, dao.SC.Db, dao.SC.Redis, key, func() (*model.CommentPage, error) {
+				return ListComments(ctx, kind, targetID, rootID, value, limit)
+			})
+		}
+		return ListComments(ctx, kind, targetID, rootID, value, limit)
 	}
 	var page *model.CommentPage
 	var err error

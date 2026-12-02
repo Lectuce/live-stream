@@ -31,6 +31,7 @@ func InitKafkaProducer() error {
 
 	// Connect lazily: broker downtime must not prevent HTTP publishing to the outbox.
 	writer = newWriter(brokers, topic)
+	_ = InitCommentLikeProducer()
 	fmt.Printf("kafka writer init success, broker=%s, topic=%s, batch_timeout=%s\n", brokers[0], topic, producerBatchTimeout)
 	return nil
 }
@@ -93,6 +94,7 @@ func writeMessage(ctx context.Context, message kafka.Message) error {
 }
 
 func Close() {
+	CloseCommentLikeProducer()
 	if writer != nil {
 		_ = writer.Close()
 		log.Println("kafka producer closed")

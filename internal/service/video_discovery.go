@@ -10,13 +10,10 @@ import (
 	"os"
 	"sort"
 	"strconv"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/redis/go-redis/v9"
-	"gorm.io/gorm"
 	"live-stream/internal/dao"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
@@ -170,119 +167,19 @@ func videoCandidates(ctx context.Context, mode, category string) ([]uint64, erro
 }
 const videoDiscoveryFirstPageCacheTTL = 1500 * time.Millisecond
 
-type cachedVideoPage struct {
-	page      model.VideoDiscoveryPage
-	expiresAt time.Time
-}
-
-type videoPageFlightCall struct {
-	done chan struct{}
-	page *model.VideoDiscoveryPage
-	err  error
-}
-
-var (
-	videoPageCacheMu    sync.RWMutex
-	videoPageCacheDB    *gorm.DB
-	videoPageCacheRedis *redis.Client
-	videoPageCache      = make(map[string]cachedVideoPage)
-
-	videoPageFlightMu    sync.Mutex
-	videoPageFlightDB    *gorm.DB
-	videoPageFlightRedis *redis.Client
-	videoPageFlights     = make(map[string]*videoPageFlightCall)
-)
-
-func cloneVideoDiscoveryPage(p model.VideoDiscoveryPage) *model.VideoDiscoveryPage {
-	cp := p
+var videoFirstPageCache = newTTLPageCache(videoDiscoveryFirstPageCacheTTL, 256, func(p *model.VideoDiscoveryPage) *model.VideoDiscoveryPage {
+	if p == nil {
+		return nil
+	}
+	cp := *p
 	return &cp
-}
-
-func getCachedVideoFirstPage(db *gorm.DB, rdb *redis.Client, key string) (*model.VideoDiscoveryPage, bool) {
-	now := time.Now()
-	videoPageCacheMu.RLock()
-	defer videoPageCacheMu.RUnlock()
-	if videoPageCacheDB != db || videoPageCacheRedis != rdb {
-		return nil, false
-	}
-	entry, ok := videoPageCache[key]
-	if !ok || now.After(entry.expiresAt) {
-		return nil, false
-	}
-	return cloneVideoDiscoveryPage(entry.page), true
-}
-
-func putCachedVideoFirstPage(db *gorm.DB, rdb *redis.Client, key string, page *model.VideoDiscoveryPage) {
-	if page == nil {
-		return
-	}
-	now := time.Now()
-	videoPageCacheMu.Lock()
-	defer videoPageCacheMu.Unlock()
-	if videoPageCacheDB != db || videoPageCacheRedis != rdb {
-		videoPageCacheDB = db
-		videoPageCacheRedis = rdb
-		videoPageCache = make(map[string]cachedVideoPage)
-	}
-	if len(videoPageCache) >= 256 {
-		for k, v := range videoPageCache {
-			if now.After(v.expiresAt) {
-				delete(videoPageCache, k)
-			}
-		}
-		if len(videoPageCache) >= 256 {
-			videoPageCache = make(map[string]cachedVideoPage)
-		}
-	}
-	videoPageCache[key] = cachedVideoPage{
-		page:      *page,
-		expiresAt: now.Add(videoDiscoveryFirstPageCacheTTL),
-	}
-}
+})
 
 func loadOrCacheVideoFirstPage(ctx context.Context, key string, loader func() (*model.VideoDiscoveryPage, error)) (*model.VideoDiscoveryPage, error) {
 	if dao.SC == nil || dao.SC.Db == nil {
 		return loader()
 	}
-	db, rdb := dao.SC.Db, dao.SC.Redis
-	if cached, ok := getCachedVideoFirstPage(db, rdb, key); ok {
-		return cached, nil
-	}
-	videoPageFlightMu.Lock()
-	if videoPageFlightDB != db || videoPageFlightRedis != rdb {
-		videoPageFlightDB = db
-		videoPageFlightRedis = rdb
-		videoPageFlights = make(map[string]*videoPageFlightCall)
-	}
-	if existing, ok := videoPageFlights[key]; ok {
-		videoPageFlightMu.Unlock()
-		select {
-		case <-existing.done:
-			if existing.err != nil {
-				return nil, existing.err
-			}
-			return cloneVideoDiscoveryPage(*existing.page), nil
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	call := &videoPageFlightCall{done: make(chan struct{})}
-	videoPageFlights[key] = call
-	videoPageFlightMu.Unlock()
-
-	defer func() {
-		videoPageFlightMu.Lock()
-		delete(videoPageFlights, key)
-		videoPageFlightMu.Unlock()
-		close(call.done)
-	}()
-
-	call.page, call.err = loader()
-	if call.err != nil {
-		return nil, call.err
-	}
-	putCachedVideoFirstPage(db, rdb, key, call.page)
-	return cloneVideoDiscoveryPage(*call.page), nil
+	return videoFirstPageCache.getOrLoad(ctx, dao.SC.Db, dao.SC.Redis, key, loader)
 }
 
 func GetVideoDiscovery(ctx context.Context, mode, category, raw string, limit int) (*model.VideoDiscoveryPage, error) {

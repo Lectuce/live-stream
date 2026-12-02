@@ -30,6 +30,13 @@ type liveSnapshotFlight struct {
 var (
 	liveSnapshotMu     sync.Mutex
 	liveSnapshotActive *liveSnapshotFlight
+	liveFeedPageCache  = newTTLPageCache(1500*time.Millisecond, 256, func(p *model.LiveFeedPage) *model.LiveFeedPage {
+		if p == nil {
+			return nil
+		}
+		cp := *p
+		return &cp
+	})
 )
 
 func loadOrBuildHotLiveSnapshot(ctx context.Context) (string, []uint64, error) {
@@ -136,50 +143,49 @@ func GetHotLiveFeed(ctx context.Context, cursorText string, limit int) (*model.L
 		}
 	}
 
-	// 从快照中取出还在直播的房间
-	items := make([]model.HotRoomDTO, 0, limit)
-
-	for len(items) < limit && offset < len(roomIDs) {
-		remaining := limit - len(items)
-		end := min(offset+remaining, len(roomIDs))
-
-		candidateIDs := roomIDs[offset:end]
-
-		// 将变量 end 赋值给变量 offset。
-		// 表示候选 ID 已经被扫描，即使其中部分直播间已经下播也不回退。
-		offset = end
-
-		rooms, err := repo.SelectActiveRoomDTOsByIDs(ctx, candidateIDs)
-		if err != nil {
-			return nil, err
+	buildPage := func() (*model.LiveFeedPage, error) {
+		curOffset := offset
+		items := make([]model.HotRoomDTO, 0, limit)
+		for len(items) < limit && curOffset < len(roomIDs) {
+			remaining := limit - len(items)
+			end := min(curOffset+remaining, len(roomIDs))
+			candidateIDs := roomIDs[curOffset:end]
+			// 将变量 end 赋值给变量 curOffset。
+			// 表示候选 ID 已经被扫描，即使其中部分直播间已经下播也不回退。
+			curOffset = end
+			rooms, err := repo.SelectActiveRoomDTOsByIDs(ctx, candidateIDs)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, orderLiveFeedRooms(candidateIDs, rooms)...)
 		}
 
-		items = append(
-			items,
-			orderLiveFeedRooms(candidateIDs, rooms)...,
-		)
-	}
-
-	hasMore := offset < len(roomIDs)
-	nextCursor := ""
-
-	if hasMore {
-		encoded, err := encodeHotLiveFeedCursor(hotLiveFeedCursor{
-			Version:    hotLiveFeedCursorVersion,
-			SnapshotID: snapshotID,
-			Offset:     offset,
-		})
-		if err != nil {
-			return nil, err
+		hasMore := curOffset < len(roomIDs)
+		nextCursor := ""
+		if hasMore {
+			encoded, err := encodeHotLiveFeedCursor(hotLiveFeedCursor{
+				Version:    hotLiveFeedCursorVersion,
+				SnapshotID: snapshotID,
+				Offset:     curOffset,
+			})
+			if err != nil {
+				return nil, err
+			}
+			nextCursor = encoded
 		}
-		nextCursor = encoded
+
+		return &model.LiveFeedPage{
+			Items:      items,
+			NextCursor: nextCursor,
+			HasMore:    hasMore,
+		}, nil
 	}
 
-	return &model.LiveFeedPage{
-		Items:      items,
-		NextCursor: nextCursor,
-		HasMore:    hasMore,
-	}, nil
+	if dao.SC != nil && (dao.SC.Db != nil || dao.SC.Redis != nil) {
+		cacheKey := fmt.Sprintf("%s:%d:%d", snapshotID, offset, limit)
+		return liveFeedPageCache.getOrLoad(ctx, dao.SC.Db, dao.SC.Redis, cacheKey, buildPage)
+	}
+	return buildPage()
 }
 
 func orderLiveFeedRooms(

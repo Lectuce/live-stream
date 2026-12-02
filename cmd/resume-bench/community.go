@@ -240,6 +240,7 @@ func executeCommunityHTTP(
 		}(i)
 	}
 	likeWg.Wait()
+	waitCommentLikeDrain(ctx, client)
 
 	_ = db.WithContext(ctx).Model(&model.CommentLike{}).
 		Where("comment_id = ? AND user_id = ?", likeTestComment.ID, liker.UserID).
@@ -271,6 +272,7 @@ func executeCommunityHTTP(
 		}
 		return callDiscardStatus(ctx, client, http.MethodPut, u, sess.Token, syntheticClientIP(seq))
 	})
+	waitCommentLikeDrain(ctx, client)
 
 	var chaosCheck []countRow
 	if err := db.WithContext(ctx).Table("comments AS c").
@@ -331,6 +333,7 @@ func executeCommunityHTTP(
 		}
 		return callDiscardStatus(ctx, client, method, fmt.Sprintf("%s/api/v1/comments/%d/like", base, cid), sess.Token, syntheticClientIP(seq))
 	})
+	waitCommentLikeDrain(ctx, client)
 	rw["favorite_unfavorite"] = runConcurrentHTTPLoad("favorite_unfavorite", client, rwReqs, concurrency, func(seq int) (int, time.Duration, error) {
 		sess := m.Sessions[seq%len(m.Sessions)]
 		if sess.FolderID == 0 {
@@ -345,6 +348,24 @@ func executeCommunityHTTP(
 	})
 
 	return summary, rw, createdCommentIDs, nil
+}
+
+func waitCommentLikeDrain(ctx context.Context, client *http.Client) {
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var env struct {
+			Pending int64 `json:"pending"`
+		}
+		st, _, _, err := doJSONRequest(ctx, client, http.MethodGet, "http://127.0.0.1:6060/debug/comment-likes/metrics", "", "", nil, &env)
+		if err != nil || st != http.StatusOK {
+			time.Sleep(300 * time.Millisecond)
+			return
+		}
+		if env.Pending <= 0 {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 func callDiscardStatus(ctx context.Context, client *http.Client, method, endpoint, sid, xff string) (int, time.Duration, error) {

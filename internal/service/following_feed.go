@@ -5,12 +5,23 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"live-stream/internal/dao"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
 	"time"
 )
 
-var ErrFollowingCursor = errors.New("invalid following cursor")
+var (
+	ErrFollowingCursor    = errors.New("invalid following cursor")
+	followingFeedCache    = newTTLPageCache(1500*time.Millisecond, 512, func(p *model.FollowingFeedPage) *model.FollowingFeedPage {
+		if p == nil {
+			return nil
+		}
+		cp := *p
+		return &cp
+	})
+)
 
 type followingCursor struct {
 	Version int       `json:"v"`
@@ -45,20 +56,50 @@ func GetFollowingFeed(ctx context.Context, viewer uint64, value string, limit in
 	if err != nil {
 		return nil, err
 	}
-	rows, err := repo.SelectFollowing(ctx, viewer, cursor.Time, cursor.ID, limit+1)
-	if err != nil {
-		return nil, err
-	}
-	page := &model.FollowingFeedPage{HasMore: len(rows) > limit}
-	if page.HasMore {
-		rows = rows[:limit]
-		last := rows[len(rows)-1]
-		payload, err := json.Marshal(followingCursor{Version: 1, Viewer: viewer, Time: last.PublishedAt, ID: last.ID})
+	buildPage := func() (*model.FollowingFeedPage, error) {
+		redisKey := ""
+		if value == "" && dao.SC != nil && dao.SC.Redis != nil {
+			redisKey = fmt.Sprintf("feed:following:p1:%d:%d", viewer, limit)
+			rctx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+			raw, rerr := dao.SC.Redis.Get(rctx, redisKey).Bytes()
+			cancel()
+			if rerr == nil && len(raw) > 0 {
+				var cached model.FollowingFeedPage
+				if json.Unmarshal(raw, &cached) == nil {
+					return &cached, nil
+				}
+			}
+		}
+		rows, err := repo.SelectFollowing(ctx, viewer, cursor.Time, cursor.ID, limit+1)
 		if err != nil {
 			return nil, err
 		}
-		page.NextCursor = base64.RawURLEncoding.EncodeToString(payload)
+		page := &model.FollowingFeedPage{HasMore: len(rows) > limit}
+		if page.HasMore {
+			rows = rows[:limit]
+			last := rows[len(rows)-1]
+			payload, err := json.Marshal(followingCursor{Version: 1, Viewer: viewer, Time: last.PublishedAt, ID: last.ID})
+			if err != nil {
+				return nil, err
+			}
+			page.NextCursor = base64.RawURLEncoding.EncodeToString(payload)
+		}
+		page.Items, err = repo.AssembleFollowing(ctx, rows)
+		if err != nil {
+			return nil, err
+		}
+		if redisKey != "" {
+			if b, merr := json.Marshal(page); merr == nil {
+				wctx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+				_ = dao.SC.Redis.Set(wctx, redisKey, b, 10*time.Second).Err()
+				cancel()
+			}
+		}
+		return page, nil
 	}
-	page.Items, err = repo.AssembleFollowing(ctx, rows)
-	return page, err
+	if dao.SC != nil && (dao.SC.Db != nil || dao.SC.Redis != nil) {
+		key := fmt.Sprintf("%d:%d:%s", viewer, limit, value)
+		return followingFeedCache.getOrLoad(ctx, dao.SC.Db, dao.SC.Redis, key, buildPage)
+	}
+	return buildPage()
 }

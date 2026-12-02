@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"live-stream/internal/dao"
@@ -57,8 +58,49 @@ func FinishContentEvent(ctx context.Context, event *model.OutboxEvent, deliveryE
 		Where("id = ? AND status = 'sending' AND lock_token = ?", event.ID, event.LockToken).Updates(updates).Error
 }
 
+const followingFanoutLimit = 5000
+
 func ProjectContentEvent(ctx context.Context, event model.ContentEvent) error {
-	return dao.SC.Db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&model.FeedEvent{ContentEvent: event}).Error
+	if err := dao.SC.Db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&model.FeedEvent{ContentEvent: event}).Error; err != nil {
+		return err
+	}
+	fanoutFollowingInbox(ctx, event)
+	return nil
+}
+
+// Push new content events into bounded follower Redis inboxes and invalidate
+// cached first-page feeds for non-celebrity authors; celebrity authors (>5000
+// followers) fall back cleanly to pull-on-read.
+func fanoutFollowingInbox(ctx context.Context, event model.ContentEvent) {
+	if dao.SC == nil || dao.SC.Redis == nil || event.ActorID == 0 {
+		return
+	}
+	var followers []uint64
+	if err := dao.SC.Db.WithContext(ctx).Table("user_follows").Where("followee_id = ?", event.ActorID).Limit(followingFanoutLimit).Pluck("follower_id", &followers).Error; err != nil {
+		return
+	}
+	if len(followers) == 0 || len(followers) >= followingFanoutLimit {
+		return
+	}
+	fanCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	const batchSize = 250
+	score := float64(event.PublishedAt.UnixMicro())
+	for start := 0; start < len(followers); start += batchSize {
+		end := min(start+batchSize, len(followers))
+		_, _ = dao.SC.Redis.Pipelined(fanCtx, func(pipe redis.Pipeliner) error {
+			for _, fid := range followers[start:end] {
+				inboxKey := fmt.Sprintf("feed:inbox:%d", fid)
+				pipe.ZAdd(fanCtx, inboxKey, redis.Z{Score: score, Member: event.EventID})
+				pipe.ZRemRangeByRank(fanCtx, inboxKey, 0, -201)
+				pipe.Expire(fanCtx, inboxKey, 10*time.Minute)
+				for _, lim := range []int{10, 20, 50} {
+					pipe.Del(fanCtx, fmt.Sprintf("feed:following:p1:%d:%d", fid, lim))
+				}
+			}
+			return nil
+		})
+	}
 }
 
 // Backfill one bounded page; business keys make retries safe alongside live publishing.

@@ -86,7 +86,7 @@ func LikeComment(c *gin.Context) {
 		return
 	}
 	liked := c.Request.Method == "PUT"
-	count, err := repo.SetCommentLike(c.Request.Context(), id, actor, liked)
+	count, err := service.SetCommentLike(c.Request.Context(), id, actor, liked)
 	if err != nil {
 		commentError(c, err)
 		return

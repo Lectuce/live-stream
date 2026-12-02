@@ -118,13 +118,12 @@ func ChangeFavoriteFolder(ctx context.Context, id, owner uint64, name string, re
 	})
 }
 func SetFavorite(ctx context.Context, folderID, videoID, owner uint64, save bool) error {
-	return dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Lock video before folder; removing unavailable entries does not require a public video.
-		if save {
-			if err := publicCommentTarget(tx, "video", videoID, true); err != nil {
-				return err
-			}
+	if save {
+		if err := publicCommentTarget(dao.SC.Db.WithContext(ctx), "video", videoID, false); err != nil {
+			return err
 		}
+	}
+	return dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := lockFavoriteFolder(tx, folderID, owner); err != nil {
 			return err
 		}

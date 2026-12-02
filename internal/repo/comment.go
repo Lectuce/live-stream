@@ -61,14 +61,6 @@ func CreateComment(ctx context.Context, targetType string, targetID, userID uint
 		if err := publicCommentTarget(tx, targetType, targetID, true); err != nil {
 			return err
 		}
-		existing, err := existingComment(tx, userID, req.RequestID)
-		if err != nil {
-			return err
-		}
-		if existing != nil {
-			comment = *existing
-			return matchCommentRequest(existing, targetType, targetID, req)
-		}
 		comment = model.Comment{TargetType: targetType, TargetID: targetID, UserID: userID, ParentID: req.ParentID, Content: req.Content, RequestID: req.RequestID, CreatedAt: time.Now().UTC().Truncate(time.Microsecond), Version: 1, AuditStatus: "pending"}
 		if targetType == model.CommentTargetVideo {
 			comment.VideoID = targetID

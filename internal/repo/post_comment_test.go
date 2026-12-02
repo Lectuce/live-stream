@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"live-stream/internal/model"
 )
@@ -51,7 +52,6 @@ func TestCreatePostRootAndReply(t *testing.T) {
 			mock := communityDB(t)
 			mock.ExpectBegin()
 			expectCommentPost(mock, true, true)
-			expectNoPriorComment(mock)
 			var rootID, replyTo uint64
 			if parentID != 0 {
 				rootID, replyTo = 11, 8
@@ -76,7 +76,6 @@ func TestPostReplyRejectsParentFromVideoWithSameID(t *testing.T) {
 	mock := communityDB(t)
 	mock.ExpectBegin()
 	expectCommentPost(mock, true, true)
-	expectNoPriorComment(mock)
 	// Comment 22 belongs to video 7. Target type must be part of the lookup, not just ID 7.
 	mock.ExpectQuery("SELECT .* FROM `comments` WHERE id = \\? AND target_type = \\? AND target_id = \\?.*LIMIT \\?").WithArgs(uint64(22), "post", uint64(7), 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
@@ -93,13 +92,10 @@ func TestPostCommentIdempotencyIncludesTargetType(t *testing.T) {
 			mock := communityDB(t)
 			mock.ExpectBegin()
 			expectCommentPost(mock, true, true)
-			mock.ExpectQuery("SELECT .* FROM `comments` WHERE user_id.*request_id.*").WithArgs(uint64(9), commentRequestID, 1).
+			mock.ExpectExec("INSERT INTO `comments`").WillReturnError(&mysql.MySQLError{Number: 1062})
+			mock.ExpectRollback()
+			mock.ExpectQuery("SELECT .* FROM `comments` WHERE user_id = \\? AND request_id = \\? LIMIT \\?").WithArgs(uint64(9), commentRequestID, 1).
 				WillReturnRows(sqlmock.NewRows([]string{"id", "target_type", "target_id", "parent_id", "content"}).AddRow(5, originalType, 7, 0, "hello"))
-			if originalType == "post" {
-				mock.ExpectCommit()
-			} else {
-				mock.ExpectRollback()
-			}
 			c, err := CreateComment(context.Background(), "post", 7, 9, model.CreateCommentRequest{Content: "hello", RequestID: commentRequestID})
 			if originalType == "post" {
 				if err != nil || c.ID != 5 {

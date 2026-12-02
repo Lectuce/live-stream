@@ -133,7 +133,7 @@ func deleteComment(c *gin.Context, targetType string) {
 	if !ok {
 		return
 	}
-	if err := repo.DeleteComment(c.Request.Context(), targetType, targetID, id, uid); err != nil {
+	if err := service.DeleteComment(c.Request.Context(), targetType, targetID, id, uid); err != nil {
 		commentError(c, err)
 		return
 	}

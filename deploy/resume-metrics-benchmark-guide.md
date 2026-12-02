@@ -80,7 +80,7 @@ go run ./cmd/resume-bench suite --manifest test-results/bench-manifest.json --su
 
 # 8. 并发极限探测（按梯度递增并发，自动找出满足 P99 <= 1s 且错误率 <= 1% 的最大并发与峰值 RPS）
 # 注意：如测 `replay_redis` 裸极限，启动后端时可附加环境变量放宽 Replay 限流：
-#   REPLAY_MAX_INFLIGHT=512 REPLAY_MAX_INFLIGHT_PER_ROOM=512 REPLAY_RPS=5000 REPLAY_BURST=1000
+#   REPLAY_MAX_INFLIGHT=512 REPLAY_MAX_INFLIGHT_PER_ROOM=512 REPLAY_RPS=5000 REPLAY_BURST=1000 REPLAY_MAX_MYSQL_INFLIGHT=64
 go run ./cmd/resume-bench sweep \
   --base-url http://127.0.0.1:9000 \
   --manifest test-results/bench-manifest.json \
