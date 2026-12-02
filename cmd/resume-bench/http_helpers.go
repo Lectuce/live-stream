@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -49,12 +50,13 @@ type httpObs struct {
 }
 
 func newBenchHTTPClient(timeout time.Duration, maxConns int) *http.Client {
-	if maxConns < 64 {
-		maxConns = 64
+	if maxConns < 128 {
+		maxConns = 128
 	}
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
+			DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			MaxIdleConns:        maxConns * 2,
 			MaxIdleConnsPerHost: maxConns * 2,
 			MaxConnsPerHost:     maxConns * 2,

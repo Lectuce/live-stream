@@ -78,17 +78,24 @@ go run ./cmd/resume-bench community --manifest test-results/bench-manifest.json 
 # 7. 多轮统一入口（预热 + 3 轮 + 自动保存四项测试条件）
 go run ./cmd/resume-bench suite --manifest test-results/bench-manifest.json --suites reliability,replay,feed,review,community --rounds 3
 
-# 8. 并发极限探测（按梯度递增并发，自动找出满足 P99 <= 1s 且错误率 <= 1% 的最大并发与峰值 RPS）
-# 注意：如测 `replay_redis` 裸极限，启动后端时可附加环境变量放宽 Replay 限流：
+# 8. 并发极限探测（默认探测到 2000 并发，自动拆分有状态接口“冷预热 vs 热稳态”，满足 P99 <= 1s 且错误率 <= 1%）
+# 注意：高并发（1000~2000）前先执行 ulimit -n 65535；如测 `replay_redis` 裸极限，启动后端时可附加环境变量：
 #   REPLAY_MAX_INFLIGHT=512 REPLAY_MAX_INFLIGHT_PER_ROOM=512 REPLAY_RPS=5000 REPLAY_BURST=1000 REPLAY_MAX_MYSQL_INFLIGHT=64
+ulimit -n 65535
 go run ./cmd/resume-bench sweep \
   --base-url http://127.0.0.1:9000 \
   --manifest test-results/bench-manifest.json \
   --output-dir test-results/sweep \
-  --steps 50,100,150,200,250,300,400,500 \
+  --steps 50,100,150,200,300,400,500,700,1000,1200,1500,2000 \
+  --stateful-warmup 1000 \
   --target-p99 1000ms \
   --max-error-rate 0.01 \
   --bandwidth loopback
+
+# 9. 压测端与服务端分离（编译独立二进制拷贝到同机房另一台压测机执行，免本机 DB/Redis 直连与抢核）
+bash scripts/build-resume-bench.sh
+# 在独立压测机上执行：
+# ./resume-bench sweep --http-only --base-url http://<SERVER_LAN_IP>:9000 --manifest bench-manifest.json --output-dir sweep-remote --bandwidth lan
 ```
 
 ---

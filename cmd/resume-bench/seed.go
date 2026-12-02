@@ -415,6 +415,7 @@ func runSeed(args []string) (any, error) {
 	m.SessionRedisKeys = append(m.SessionRedisKeys, sessionRedisKey(adminToken))
 
 	m.Sessions = make([]authSession, *sessionsN)
+	sessionIndexByUID := make(map[uint64]int, *sessionsN)
 	for i := 0; i < *sessionsN; i++ {
 		tok, err := randomHexToken()
 		if err != nil {
@@ -424,7 +425,15 @@ func runSeed(args []string) (any, error) {
 			UserID: regularUsers[i].UserID, UserName: regularUsers[i].UserName,
 			Token: tok, FolderID: folders[i].ID,
 		}
+		sessionIndexByUID[regularUsers[i].UserID] = i
 		m.SessionRedisKeys = append(m.SessionRedisKeys, sessionRedisKey(tok))
+	}
+	followerIdxSeen := make(map[int]bool, len(m.Sessions))
+	for _, fr := range followRows {
+		if idx, ok := sessionIndexByUID[fr.FollowerID]; ok && !followerIdxSeen[idx] {
+			followerIdxSeen[idx] = true
+			m.FollowerSessionIndices = append(m.FollowerSessionIndices, idx)
+		}
 	}
 	m.Scale = seedScale{
 		Users: totalUsers, Rooms: len(rooms), Videos: len(videos), Follows: m.FollowCount,

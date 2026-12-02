@@ -81,11 +81,27 @@ func TestSweepEvaluationAndBestStepSelection(t *testing.T) {
 		t.Fatalf("expected c=300 step to fail with reason, got %+v", breachStep)
 	}
 
-	summary := summarizeSweepTarget("root_comment_list", []sweepStepResult{okStep, okHigherStep, breachStep}, breachStep.FailureWhy)
-	if summary.MaxConcurrency != 200 || summary.MaxConcRPS != 590 {
-		t.Fatalf("expected max concurrency 200 (rps 590), got %+v", summary)
+	cold := evaluateSweepStep(20, httpBenchResult{Requests: 200, RequestsPerS: 180, Latency: latencySummary{Count: 200, P99MS: 650}}, 1000, 0.01)
+	summary := summarizeSweepTarget("root_comment_list", []sweepStepResult{okStep, okHigherStep, breachStep}, &cold, breachStep.FailureWhy)
+	if summary.MaxConcurrency != 200 || summary.MaxConcRPS != 590 || summary.ColdWarmup == nil {
+		t.Fatalf("expected max concurrency 200 (rps 590) with cold warmup, got %+v", summary)
 	}
 	if summary.PeakPassingRPS != 620 || summary.PeakPassingConc != 100 {
 		t.Fatalf("expected peak passing RPS 620 at c=100, got %+v", summary)
+	}
+}
+
+func TestResolveFollowerSessionsUsesManifestIndicesWithoutDB(t *testing.T) {
+	m := &manifest{
+		Sessions: []authSession{
+			{UserID: 1, Token: "t0"},
+			{UserID: 2, Token: "t1"},
+			{UserID: 3, Token: "t2"},
+		},
+		FollowerSessionIndices: []int{0, 2},
+	}
+	got := resolveFollowerSessions(nil, nil, m)
+	if len(got) != 2 || got[0].Token != "t0" || got[1].Token != "t2" {
+		t.Fatalf("unexpected resolved follower sessions: %+v", got)
 	}
 }

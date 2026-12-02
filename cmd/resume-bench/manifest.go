@@ -36,9 +36,10 @@ type manifest struct {
 	CommentIDs       []uint64      `json:"comment_ids"`
 	FolderIDs        []uint64      `json:"folder_ids,omitempty"`
 	DanmaIDs         []uint64      `json:"danma_ids"`
-	FeedEventIDs     []uint64      `json:"feed_event_ids"`
-	FollowCount      int           `json:"follow_count,omitempty"`
-	RedisKeys        []string      `json:"redis_keys"`
+	FeedEventIDs           []uint64      `json:"feed_event_ids"`
+	FollowCount            int           `json:"follow_count,omitempty"`
+	FollowerSessionIndices []int         `json:"follower_session_indices,omitempty"`
+	RedisKeys              []string      `json:"redis_keys"`
 	Replay           replayFixture `json:"replay"`
 	Scale            seedScale     `json:"scale,omitempty"`
 }
