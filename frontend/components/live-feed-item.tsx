@@ -97,25 +97,25 @@ export function LiveFeedItem({
 
 
   const recentMessages = messages.slice(-6);
-  const statusText = connection === 'open' ? '互动进行中' : connection === 'connecting' ? '正在加入' : connection === 'error' ? '互动暂时中断' : '等待进入';
+  const statusText = connection === 'open' ? '已连接' : connection === 'connecting' ? '连接中' : connection === 'error' ? '连接异常' : '未连接';
 
   return (
     <section className="relative h-full snap-start snap-always overflow-hidden px-3 py-3 sm:px-6 sm:py-5" aria-label={`${room.room_title}，第 ${index + 1} 个房间`}>
       <div className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${backgrounds[index % backgrounds.length]} opacity-60`} />
       <div className="relative mx-auto flex h-full max-w-[1350px] min-h-0 flex-col gap-3 sm:gap-4">
         <div className="flex shrink-0 items-center justify-between gap-3 px-1">
-          <span className="flex items-center gap-2 text-[11px] font-semibold tracking-[.18em] text-white/55"><Radio className="size-4 text-[#ff6255]" /> 房间发现</span>
+          <span className="flex items-center gap-2 text-xs font-semibold text-white/60"><Radio className="size-4 text-[#ff6255]" /> 直播</span>
           <span className="font-mono text-xs text-white/45">{String(index + 1).padStart(2, '0')} / {String(total).padStart(2, '0')}</span>
         </div>
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(160px,0.52fr)] gap-3 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.55fr)] lg:grid-rows-1 lg:gap-4">
           <div className="relative flex min-h-0 flex-col justify-between overflow-hidden rounded-2xl border border-white/10 bg-[#0b0e15]/60 p-5 shadow-[0_25px_70px_rgb(0_0_0/25%)] sm:p-8">
             <div className={`pointer-events-none absolute -right-20 -top-24 size-80 rounded-full bg-gradient-to-br ${backgrounds[index % backgrounds.length]} opacity-90 blur-3xl`} />
             <div className="relative flex items-start justify-between gap-3">
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#ff6255]/25 bg-[#ff6255]/10 px-3 py-1.5 text-[11px] font-semibold text-[#ff9a91]"><span className="live-dot size-1.5 rounded-full bg-[#ff6255]" /> 互动房间</span>
+              <span className="inline-flex items-center gap-2 rounded-full border border-[#ff6255]/25 bg-[#ff6255]/10 px-3 py-1.5 text-[11px] font-semibold text-[#ff9a91]"><span className="live-dot size-1.5 rounded-full bg-[#ff6255]" /> 直播中</span>
               <span className="rounded-full border border-white/10 bg-black/20 px-3 py-1.5 font-mono text-[11px] text-white/55">#{room.room_id}</span>
             </div>
             <div className="relative my-4 min-h-0 flex-1 overflow-hidden rounded-xl bg-black">
-              {active && (currentRoom || room).play_url ? <LivePlayer key={(currentRoom || room).play_url} src={(currentRoom || room).play_url!} muted /> : <div className="grid size-full place-content-center text-sm text-white/50">{active ? '等待直播画面' : '滑动到此处播放'}</div>}
+              {active && (currentRoom || room).play_url ? <LivePlayer key={(currentRoom || room).play_url} src={(currentRoom || room).play_url!} muted /> : <div className="grid size-full place-content-center text-sm text-white/50">{active ? '主播暂未推流' : ''}</div>}
             </div>
             <div className="relative flex shrink-0 flex-col gap-4 border-t border-white/10 pt-4 sm:flex-row sm:items-end sm:justify-between">
               <div className="min-w-0">
@@ -132,7 +132,7 @@ export function LiveFeedItem({
           </div>
           <div className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0b0e15]/75">
             <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3 sm:px-5 sm:py-4">
-              <div className="flex items-center gap-2 text-sm font-semibold"><MessageCircle className="size-4 text-[#ff8b7e]" /> 实时弹幕</div>
+              <div className="flex items-center gap-2 text-sm font-semibold"><MessageCircle className="size-4 text-[#ff8b7e]" /> 弹幕</div>
               <span className={`flex items-center gap-1.5 text-[11px] ${connection === 'open' ? 'text-emerald-300' : 'text-white/45'}`}><Signal className="size-3" /> {statusText}</span>
             </div>
             <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden px-4 py-3 sm:px-5">
@@ -141,10 +141,9 @@ export function LiveFeedItem({
                   <span className="mr-2 font-semibold text-[#ff9a91]">{message.user_name || `用户 ${message.user_id}`}</span>
                   <span className="break-words text-white/75">{message.content}</span>
                 </div>
-              )) : <p className="py-4 text-center text-xs text-white/40">还没有弹幕，进入房间发送第一条消息</p>}
+              )) : <p className="py-4 text-center text-xs text-white/40">暂无弹幕</p>}
             </div>
             {error && active && <p className="shrink-0 border-t border-white/10 px-4 py-2 text-[11px] text-amber-300 sm:px-5">{error}</p>}
-            <div className="shrink-0 border-t border-white/10 px-4 py-3 text-[11px] text-white/35 sm:px-5">滑动切换房间，发现更多精彩直播</div>
           </div>
         </div>
       </div>

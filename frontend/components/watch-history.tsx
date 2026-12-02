@@ -107,7 +107,7 @@ function HistoryList() {
       );
       if (controller.signal.aborted || gen !== generation.current) return;
       if (data.has_more && (!data.next_cursor || data.next_cursor === cursor))
-        throw new Error('历史分页异常，请刷新');
+        throw new Error('加载异常，请刷新');
       setItems((old) => {
         const seen = new Set(old.map((item) => item.video_id));
         return [

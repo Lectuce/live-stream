@@ -167,7 +167,7 @@ function DiscoveryGrid({
       .then(({ data }) => {
         if (controller.signal.aborted) return;
         if (data.has_more && (!data.next_cursor || data.next_cursor === cursor))
-          throw new Error('列表分页异常，请刷新');
+          throw new Error('加载异常，请刷新');
         setItems((previous) => {
           const seen = new Set(previous.map((v) => v.video_id));
           return [

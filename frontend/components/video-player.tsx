@@ -95,7 +95,7 @@ export function VideoPlayer({ video }: { video: Video }) {
             more = data.has_more;
             if (!more) break;
             if (!data.next_cursor || cursor === data.next_cursor)
-              throw new Error('弹幕分页异常，请重试');
+              throw new Error('弹幕加载异常，请重试');
             cursor = data.next_cursor;
           }
           return { items, more };

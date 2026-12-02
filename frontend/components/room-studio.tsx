@@ -56,14 +56,14 @@ export function RoomStudio({ onChanged }: { onChanged: () => void | Promise<void
     finally { setLoading(false); }
   }
 
-  if (authLoading) return <div className="h-28 animate-pulse rounded-xl bg-white/4" />;
-  if (!user) return <div className="flex flex-col justify-between gap-5 rounded-xl border border-white/8 bg-[#0e1117] p-5 sm:flex-row sm:items-center"><div><p className="text-xs font-semibold tracking-[.13em] text-white/35">CREATOR STUDIO</p><h2 className="mt-2 text-xl font-bold">登录后创建你的直播间</h2><p className="mt-1 text-sm text-white/40">拥有自己的直播空间，随时开播并与观众互动。</p></div><div className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-white/8 bg-white/4"><Radio className="text-[#ff6255]" /></div></div>;
+  if (authLoading) return <div className="h-20 animate-pulse rounded-xl bg-white/4" />;
+  if (!user) return null;
 
   return (
     <>
       <div className="rounded-xl border border-white/8 bg-[#0e1117] p-5 sm:p-6">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-4"><div className="grid size-12 shrink-0 place-items-center rounded-xl bg-[#ff4d3d]/10 text-[#ff6255]"><Radio /></div><div><p className="text-[10px] font-semibold tracking-[.16em] text-white/35">CREATOR STUDIO</p><h2 className="mt-1 text-xl font-bold">{room ? room.room_title : '还没有直播间'}</h2><p className="mt-1 text-sm text-white/38">{room ? (room.status === 1 ? '直播进行中 · 所有观众均可加入' : `房间 #${room.room_id} · 当前未开播`) : '每个账号可创建一个直播间'}</p></div></div>
+          <div className="flex items-center gap-4"><div className="grid size-12 shrink-0 place-items-center rounded-xl bg-[#ff4d3d]/10 text-[#ff6255]"><Radio /></div><div><p className="text-xs text-white/40">我的直播间</p><h2 className="mt-1 text-xl font-bold">{room ? room.room_title : '未创建直播间'}</h2><p className="mt-1 text-sm text-white/38">{room ? (room.status === 1 ? '直播中' : `房间 #${room.room_id} · 未开播`) : '暂无直播间'}</p></div></div>
           <div className="flex flex-wrap gap-2">{room ? <><Button variant="outline" onClick={() => { setAction('rename'); setTitle(room.room_title); setOpen(true); }}><Pencil />改名</Button><Button onClick={() => void toggleLive()} disabled={loading} className={room.status === 1 ? 'bg-white text-black hover:bg-white/80' : 'bg-[#ff4d3d] hover:bg-[#ff6356]'}>{loading ? <LoaderCircle className="animate-spin" /> : room.status === 1 ? <CircleStop /> : <Play />}{room.status === 1 ? '结束直播' : '开始直播'}</Button>{room.status === 1 && <Link href={`/rooms/${room.room_id}`}><Button variant="ghost">进入房间 <ArrowRight /></Button></Link>}</> : <Button onClick={() => { setAction('create'); setTitle(''); setOpen(true); }} className="bg-[#ff4d3d] hover:bg-[#ff6356]"><Plus />创建房间</Button>}</div>
         </div>
         {credentials && <div className="mt-5 space-y-3 rounded-xl border border-white/10 bg-black/20 p-4 text-sm">

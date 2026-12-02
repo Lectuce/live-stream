@@ -94,7 +94,7 @@ export default function LiveFeedPage() {
       if (generation !== requestGenerationRef.current) return;
 
       setError(
-        err instanceof Error ? err.message : '读取直播 Feed 失败',
+        err instanceof Error ? err.message : '加载失败',
       );
     } finally {
       if (generation === requestGenerationRef.current) {
@@ -421,18 +421,17 @@ export default function LiveFeedPage() {
 
               <h1 className="text-2xl font-bold">
                 {loading
-                  ? '正在寻找互动房间…'
+                  ? '加载中…'
                   : error
-                    ? '直播 Feed 加载失败'
-                    : '暂时没有正在互动的房间'}
+                    ? '加载失败'
+                    : '暂无直播'}
               </h1>
 
-              <p className="mt-3 text-sm leading-6 text-white/45">
-                {error ||
-                  (loading
-                    ? '请稍候'
-                    : '有人开启房间后，就可以在这里上下滑动浏览。')}
-              </p>
+              {error && (
+                <p className="mt-3 text-sm leading-6 text-white/45">
+                  {error}
+                </p>
+              )}
 
               {!loading && (
                 <div className="mt-6 flex justify-center gap-3">

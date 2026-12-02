@@ -8,12 +8,7 @@ import type { ApiEnvelope, LiveFeedPage, Room } from '@/lib/types';
 
 export function FollowingLive() {
   const { user, apiBase } = useAuth();
-  if (!user)
-    return (
-      <section className="mt-10 text-sm text-white/50">
-        登录后可查看关注创作者的直播。
-      </section>
-    );
+  if (!user) return null;
   return (
     <FollowingLiveList key={`${user.user_id}:${apiBase}`} base={apiBase} />
   );
@@ -84,10 +79,10 @@ function FollowingLiveList({ base }: { base: string }) {
         </p>
       )}
       {!busy && !error && !rooms.length && (
-        <p className="text-sm text-white/40">关注的创作者暂未开播。</p>
+        <p className="text-sm text-white/40">关注的主播暂未开播</p>
       )}
       {busy ? (
-        <p className="mt-4 text-sm text-white/40">正在读取直播…</p>
+        <p className="mt-4 text-sm text-white/40">加载中…</p>
       ) : (
         next && (
           <button
