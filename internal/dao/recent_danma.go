@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"live-stream/internal/model"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -16,6 +17,22 @@ const (
 	recentDanmaKeyPrefix = "room:recent:"
 	hiddenDanmaKeyPrefix = "room:hidden:"
 )
+
+var replayRoomEpochs [256]atomic.Uint64
+
+// ReplayRoomEpoch returns the local invalidation generation for a room's recent
+// replay window so new danmaku publishes or moderation edits invalidate cached
+// replay pages immediately without lock contention.
+func ReplayRoomEpoch(roomID uint64) uint64 {
+	return replayRoomEpochs[roomID&255].Load()
+}
+
+// BumpReplayRoomEpoch advances a room's local replay cache generation.
+func BumpReplayRoomEpoch(roomID uint64) {
+	if roomID != 0 {
+		replayRoomEpochs[roomID&255].Add(1)
+	}
+}
 
 const cacheAndPublishRecentDanmaLua = `
 local max_items = tonumber(ARGV[3])
@@ -73,7 +90,7 @@ func CacheAndPublishRecentDanma(
 	if err != nil {
 		return err
 	}
-	return cacheAndPublishRecentDanmaScript.Run(
+	err = cacheAndPublishRecentDanmaScript.Run(
 		ctx,
 		SC.Redis,
 		[]string{
@@ -87,6 +104,10 @@ func CacheAndPublishRecentDanma(
 		channel,
 		int64(hotMetricTTL/time.Second),
 	).Err()
+	if err == nil {
+		BumpReplayRoomEpoch(message.RoomID)
+	}
+	return err
 }
 
 // CacheAndPublishRecentDanmas batches multiple ordered danmaku cache/publish Lua
@@ -143,11 +164,21 @@ func CacheAndPublishRecentDanmas(
 	})
 	for i, cmd := range cmds {
 		if err := cmd.Err(); err != nil {
+			if i > 0 {
+				BumpReplayRoomEpoch(messages[0].RoomID)
+			}
 			return i, err
 		}
 	}
 	if pipeErr != nil {
 		return 0, pipeErr
+	}
+	seenRooms := make(map[uint64]struct{}, 4)
+	for _, msg := range messages {
+		if _, ok := seenRooms[msg.RoomID]; !ok {
+			seenRooms[msg.RoomID] = struct{}{}
+			BumpReplayRoomEpoch(msg.RoomID)
+		}
 	}
 	return len(messages), nil
 }
@@ -166,7 +197,11 @@ func SyncRecentDanmaHiddenState(
 	}
 	key := hiddenDanmaKey(roomID)
 	if hiddenAt == nil {
-		return SC.Redis.HDel(ctx, key, messageID).Err()
+		err := SC.Redis.HDel(ctx, key, messageID).Err()
+		if err == nil {
+			BumpReplayRoomEpoch(roomID)
+		}
+		return err
 	}
 	if ttl < 24*time.Hour {
 		ttl = 24 * time.Hour
@@ -176,6 +211,9 @@ func SyncRecentDanmaHiddenState(
 		pipe.Expire(ctx, key, ttl)
 		return nil
 	})
+	if err == nil {
+		BumpReplayRoomEpoch(roomID)
+	}
 	return err
 }
 

@@ -154,3 +154,107 @@ func ListFavorites(ctx context.Context, folderID, owner, before uint64, limit in
 	err := q.Order("i.id DESC").Limit(limit).Scan(&items).Error
 	return items, err
 }
+
+func CheckFavoriteFolderOwner(ctx context.Context, folderID, owner uint64) error {
+	var folder model.FavoriteFolder
+	return dao.SC.Db.WithContext(ctx).Select("id").Where("id = ? AND owner_id = ?", folderID, owner).First(&folder).Error
+}
+
+func CheckPublicVideo(ctx context.Context, videoID uint64) error {
+	return publicCommentTarget(dao.SC.Db.WithContext(ctx), model.CommentTargetVideo, videoID, false)
+}
+
+func FavoriteItemExists(ctx context.Context, folderID, videoID uint64) (bool, error) {
+	var exists int64
+	if err := dao.SC.Db.WithContext(ctx).Model(&model.FavoriteItem{}).
+		Where("folder_id = ? AND video_id = ?", folderID, videoID).
+		Limit(1).Count(&exists).Error; err != nil {
+		return false, err
+	}
+	return exists > 0, nil
+}
+
+type FavoriteBatchItem struct {
+	FolderID uint64 `json:"folder_id"`
+	VideoID  uint64 `json:"video_id"`
+	Saved    bool   `json:"saved"`
+}
+
+// FoldFavoriteBatch collapses duplicate (folder_id, video_id) transitions in
+// arrival order so each pair is written at most once per batch transaction.
+func FoldFavoriteBatch(items []FavoriteBatchItem) []FavoriteBatchItem {
+	type key struct{ fid, vid uint64 }
+	finalState := make(map[key]bool, len(items))
+	order := make([]key, 0, len(items))
+	for _, it := range items {
+		if it.FolderID == 0 || it.VideoID == 0 {
+			continue
+		}
+		k := key{it.FolderID, it.VideoID}
+		if _, seen := finalState[k]; !seen {
+			order = append(order, k)
+		}
+		finalState[k] = it.Saved
+	}
+	folded := make([]FavoriteBatchItem, 0, len(finalState))
+	for _, k := range order {
+		folded = append(folded, FavoriteBatchItem{FolderID: k.fid, VideoID: k.vid, Saved: finalState[k]})
+	}
+	return folded
+}
+
+func PersistFavoriteBatch(ctx context.Context, items []FavoriteBatchItem) error {
+	folded := FoldFavoriteBatch(items)
+	if len(folded) == 0 {
+		return nil
+	}
+	rawInserts := make([]model.FavoriteItem, 0, len(folded))
+	folderSeen := make(map[uint64]bool, len(folded))
+	folderIDs := make([]uint64, 0, len(folded))
+	deletePairs := make([][]uint64, 0, len(folded))
+	for _, it := range folded {
+		if it.Saved {
+			rawInserts = append(rawInserts, model.FavoriteItem{FolderID: it.FolderID, VideoID: it.VideoID})
+			if !folderSeen[it.FolderID] {
+				folderSeen[it.FolderID] = true
+				folderIDs = append(folderIDs, it.FolderID)
+			}
+		} else {
+			deletePairs = append(deletePairs, []uint64{it.FolderID, it.VideoID})
+		}
+	}
+	return dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if len(rawInserts) > 0 {
+			var validFolders []uint64
+			if err := tx.Model(&model.FavoriteFolder{}).Where("id IN ?", folderIDs).Pluck("id", &validFolders).Error; err != nil {
+				return err
+			}
+			if len(validFolders) > 0 {
+				validSet := make(map[uint64]bool, len(validFolders))
+				for _, fid := range validFolders {
+					validSet[fid] = true
+				}
+				inserts := rawInserts
+				if len(validFolders) != len(folderIDs) {
+					inserts = make([]model.FavoriteItem, 0, len(rawInserts))
+					for _, item := range rawInserts {
+						if validSet[item.FolderID] {
+							inserts = append(inserts, item)
+						}
+					}
+				}
+				if len(inserts) > 0 {
+					if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&inserts).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if len(deletePairs) > 0 {
+			if err := tx.Where("(folder_id, video_id) IN ?", deletePairs).Delete(&model.FavoriteItem{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}

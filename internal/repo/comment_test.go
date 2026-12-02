@@ -167,3 +167,41 @@ func TestCommentListRetainsTombstonesAndFiltersVideo(t *testing.T) {
 		t.Fatal(items)
 	}
 }
+
+func TestCreateRootCommentsBatchMixedValidityAndIdempotency(t *testing.T) {
+	mock := communityDB(t)
+	reqA := "11111111-1111-4111-8111-111111111111"
+	reqB := "22222222-2222-4222-8222-222222222222"
+	reqC := "33333333-3333-4333-8333-333333333333"
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT `video_id` FROM `videos` WHERE .*video_id IN .*FOR SHARE").
+		WithArgs(uint64(7), uint64(8)).
+		WillReturnRows(sqlmock.NewRows([]string{"video_id"}).AddRow(7))
+	mock.ExpectExec("INSERT INTO `comments`.*ON DUPLICATE KEY UPDATE").
+		WillReturnResult(sqlmock.NewResult(501, 2))
+	mock.ExpectQuery("SELECT .* FROM `comments` WHERE \\(user_id, request_id\\) IN").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "target_type", "target_id", "user_id", "parent_id", "request_id", "content"}).
+			AddRow(501, "video", 7, 9, 0, reqA, "hello A").
+			AddRow(502, "video", 7, 10, 0, reqB, "hello B"))
+	mock.ExpectCommit()
+
+	res := CreateRootCommentsBatch(context.Background(), nil, []RootCommentBatchInput{
+		{TargetType: "video", TargetID: 7, UserID: 9, Req: model.CreateCommentRequest{Content: "hello A", RequestID: reqA}},
+		{TargetType: "video", TargetID: 8, UserID: 11, Req: model.CreateCommentRequest{Content: "missing video", RequestID: reqC}},
+		{TargetType: "video", TargetID: 7, UserID: 10, Req: model.CreateCommentRequest{Content: "hello B", RequestID: reqB}},
+		{TargetType: "video", TargetID: 7, UserID: 9, Req: model.CreateCommentRequest{Content: "tampered A", RequestID: reqA}},
+	})
+	if res[0].Err != nil || res[0].Comment == nil || res[0].Comment.ID != 501 {
+		t.Fatalf("item 0 unexpected: %+v", res[0])
+	}
+	if !errors.Is(res[1].Err, gorm.ErrRecordNotFound) {
+		t.Fatalf("item 1 expected ErrRecordNotFound, got %+v", res[1])
+	}
+	if res[2].Err != nil || res[2].Comment == nil || res[2].Comment.ID != 502 {
+		t.Fatalf("item 2 unexpected: %+v", res[2])
+	}
+	if !errors.Is(res[3].Err, ErrCommentRequest) {
+		t.Fatalf("item 3 expected ErrCommentRequest, got %+v", res[3])
+	}
+}

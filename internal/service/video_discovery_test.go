@@ -187,3 +187,85 @@ func TestDiscoveryRankingColdStartDecayAndDiversity(t *testing.T) {
 		t.Fatal("age decay not applied")
 	}
 }
+
+func TestDiscoveryFirstPageCacheSkipsSnapshotCurrentRedis(t *testing.T) {
+	id := "bf08be4c-bcd7-47de-9519-2fc448578144"
+	ids := []uint64{101, 102, 103}
+	b, _ := json.Marshal(dao.VideoSnapshot{Mode: "recommended", IDs: ids})
+	redisCalls := 0
+	db, m, e := sqlmock.New()
+	if e != nil {
+		t.Fatal(e)
+	}
+	g, e := gorm.Open(mysql.New(mysql.Config{Conn: db, SkipInitializeWithVersion: true}), &gorm.Config{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	old := dao.SC
+	values := map[string]string{
+		"feed:video:current:recommended:": id,
+		"feed:video:snapshot:" + id:       string(b),
+	}
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	client.AddHook(&countingDiscoveryHook{values: values, count: &redisCalls})
+	dao.SC = &model.StorageContainer{Db: g, Redis: client}
+	t.Cleanup(func() {
+		dao.SC = old
+		_ = client.Close()
+		_ = db.Close()
+	})
+
+	rows := sqlmock.NewRows([]string{"video_id", "owner_id", "title", "category", "published_at"}).
+		AddRow(101, 1, "v1", "technology", time.Now()).
+		AddRow(102, 2, "v2", "technology", time.Now()).
+		AddRow(103, 3, "v3", "technology", time.Now())
+	m.ExpectQuery("SELECT .* FROM videos v JOIN users u .*v.video_id IN").WillReturnRows(rows)
+
+	raw1, p1, err := GetVideoDiscoveryResponse(context.Background(), "recommended", "", "", 20)
+	if err != nil || len(p1.Items) != 3 || len(raw1) == 0 {
+		t.Fatalf("cold first page failed: page=%+v raw=%d err=%v", p1, len(raw1), err)
+	}
+	callsAfterFirst := redisCalls
+	if callsAfterFirst == 0 {
+		t.Fatal("expected cold miss to read Redis snapshot")
+	}
+
+	raw2, p2, err := GetVideoDiscoveryResponse(context.Background(), "recommended", "", "", 20)
+	if err != nil || len(p2.Items) != 3 || len(raw2) == 0 {
+		t.Fatalf("warm first page failed: page=%+v raw=%d err=%v", p2, len(raw2), err)
+	}
+	if redisCalls != callsAfterFirst {
+		t.Fatalf("expected cached first page to skip Redis current/snapshot GETs, before=%d after=%d", callsAfterFirst, redisCalls)
+	}
+	if err := m.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type countingDiscoveryHook struct {
+	values map[string]string
+	count  *int
+}
+
+func (h *countingDiscoveryHook) DialHook(next redis.DialHook) redis.DialHook {
+	return func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("unexpected dial") }
+}
+func (h *countingDiscoveryHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, c redis.Cmder) error {
+		if c.Name() == "get" {
+			*h.count++
+			cmd := c.(*redis.StringCmd)
+			v, ok := h.values[c.Args()[1].(string)]
+			if !ok {
+				cmd.SetErr(redis.Nil)
+				return redis.Nil
+			}
+			cmd.SetVal(v)
+			return nil
+		}
+		return errors.New("unexpected redis command")
+	}
+}
+func (h *countingDiscoveryHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}

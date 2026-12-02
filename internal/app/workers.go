@@ -44,6 +44,7 @@ func (a *application) startWorkers(ctx context.Context) (<-chan struct{}, error)
 	start("redis subscriber", func() error { return ws.StartRedisSubscriber(ctx, a.hub) })
 	start("kafka persistence consumer", func() error { return kafka.StartKafkaConsumer(ctx) })
 	start("comment like consumer", func() error { return kafka.StartCommentLikeConsumer(ctx) })
+	start("favorite consumer", func() error { return kafka.StartFavoriteConsumer(ctx) })
 	if a.realtimeCtrl == nil {
 		a.realtimeCtrl = newRealtimeConsumerController()
 	}

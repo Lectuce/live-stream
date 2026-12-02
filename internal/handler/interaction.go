@@ -11,6 +11,7 @@ import (
 	"live-stream/internal/middleware"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
+	"live-stream/internal/service"
 )
 
 func interactionError(c *gin.Context, err error) {
@@ -122,7 +123,7 @@ func ChangeFavoriteFolder(c *gin.Context) {
 			return
 		}
 	}
-	if err := repo.ChangeFavoriteFolder(c.Request.Context(), id, actor, name, remove); err != nil {
+	if err := service.ChangeFavoriteFolder(c.Request.Context(), id, actor, name, remove); err != nil {
 		interactionError(c, err)
 		return
 	}
@@ -158,7 +159,7 @@ func SetFavorite(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := repo.SetFavorite(c.Request.Context(), folder, video, actor, c.Request.Method == "PUT"); err != nil {
+	if err := service.SetFavorite(c.Request.Context(), folder, video, actor, c.Request.Method == "PUT"); err != nil {
 		interactionError(c, err)
 		return
 	}

@@ -2,7 +2,9 @@ package repo
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -40,6 +42,12 @@ func matchCommentRequest(comment *model.Comment, targetType string, targetID uin
 		return ErrCommentRequest
 	}
 	return nil
+}
+
+// MatchCommentRequest verifies whether an already-persisted comment satisfies a
+// repeated idempotency request_id without creating a duplicate row.
+func MatchCommentRequest(comment *model.Comment, targetType string, targetID uint64, req model.CreateCommentRequest) error {
+	return matchCommentRequest(comment, targetType, targetID, req)
 }
 
 func existingComment(db *gorm.DB, userID uint64, requestID string) (*model.Comment, error) {
@@ -155,6 +163,206 @@ func DeleteComment(ctx context.Context, targetType string, targetID, commentID, 
 // Existing video callers share the target-scoped implementation.
 func CreateVideoComment(ctx context.Context, videoID, userID uint64, req model.CreateCommentRequest) (*model.Comment, error) {
 	return CreateComment(ctx, model.CommentTargetVideo, videoID, userID, req)
+}
+
+type RootCommentBatchInput struct {
+	TargetType string
+	TargetID   uint64
+	UserID     uint64
+	Req        model.CreateCommentRequest
+}
+
+type RootCommentBatchResult struct {
+	Comment *model.Comment
+	Err     error
+}
+
+// CreateRootCommentsBatch persists multiple independent root comments in one
+// MySQL READ COMMITTED transaction using shared target locking and multi-row
+// INSERT ON DUPLICATE KEY DO NOTHING so concurrent writes amortize fsync/RTT.
+func CreateRootCommentsBatch(ctx context.Context, db *gorm.DB, inputs []RootCommentBatchInput) []RootCommentBatchResult {
+	results := make([]RootCommentBatchResult, len(inputs))
+	if len(inputs) == 0 {
+		return results
+	}
+	if db == nil {
+		db = dao.SC.Db
+	}
+
+	type reqKey struct {
+		userID    uint64
+		requestID string
+	}
+	uniqueIdx := make(map[reqKey]int, len(inputs))
+	dedup := make([]int, 0, len(inputs))
+	dupOf := make([]int, len(inputs))
+	videoSet := make(map[uint64]struct{})
+	postSet := make(map[uint64]struct{})
+
+	for i, in := range inputs {
+		dupOf[i] = -1
+		if in.TargetType != model.CommentTargetVideo && in.TargetType != model.CommentTargetPost {
+			results[i].Err = ErrCommentTarget
+			continue
+		}
+		k := reqKey{userID: in.UserID, requestID: in.Req.RequestID}
+		if first, exists := uniqueIdx[k]; exists {
+			dupOf[i] = first
+			continue
+		}
+		uniqueIdx[k] = i
+		dedup = append(dedup, i)
+		if in.TargetType == model.CommentTargetVideo {
+			videoSet[in.TargetID] = struct{}{}
+		} else {
+			postSet[in.TargetID] = struct{}{}
+		}
+	}
+	if len(dedup) == 0 {
+		return results
+	}
+
+	videoIDs := make([]uint64, 0, len(videoSet))
+	for id := range videoSet {
+		videoIDs = append(videoIDs, id)
+	}
+	sort.Slice(videoIDs, func(i, j int) bool { return videoIDs[i] < videoIDs[j] })
+
+	postIDs := make([]uint64, 0, len(postSet))
+	for id := range postSet {
+		postIDs = append(postIDs, id)
+	}
+	sort.Slice(postIDs, func(i, j int) bool { return postIDs[i] < postIDs[j] })
+
+	txErr := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		validVideos := make(map[uint64]bool, len(videoIDs))
+		if len(videoIDs) > 0 {
+			var okIDs []uint64
+			if err := tx.Model(&model.Video{}).
+				Clauses(clause.Locking{Strength: "SHARE"}).
+				Where("video_id IN ? AND publish_status = 'published' AND process_status = 'ready' AND audit_status = 'approved'", videoIDs).
+				Pluck("video_id", &okIDs).Error; err != nil {
+				return err
+			}
+			for _, id := range okIDs {
+				validVideos[id] = true
+			}
+		}
+
+		validPosts := make(map[uint64]bool, len(postIDs))
+		if len(postIDs) > 0 {
+			var okIDs []uint64
+			if err := tx.Model(&model.Post{}).
+				Clauses(clause.Locking{Strength: "SHARE"}).
+				Where("post_id IN ? AND status = 'published'", postIDs).
+				Pluck("post_id", &okIDs).Error; err != nil {
+				return err
+			}
+			for _, id := range okIDs {
+				validPosts[id] = true
+			}
+		}
+
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		validIndices := make([]int, 0, len(dedup))
+		rows := make([]model.Comment, 0, len(dedup))
+		for _, idx := range dedup {
+			in := inputs[idx]
+			ok := (in.TargetType == model.CommentTargetVideo && validVideos[in.TargetID]) ||
+				(in.TargetType == model.CommentTargetPost && validPosts[in.TargetID])
+			if !ok {
+				results[idx].Err = gorm.ErrRecordNotFound
+				continue
+			}
+			c := model.Comment{
+				TargetType:  in.TargetType,
+				TargetID:    in.TargetID,
+				UserID:      in.UserID,
+				ParentID:    0,
+				Content:     in.Req.Content,
+				RequestID:   in.Req.RequestID,
+				CreatedAt:   now,
+				Version:     1,
+				AuditStatus: "pending",
+			}
+			if in.TargetType == model.CommentTargetVideo {
+				c.VideoID = in.TargetID
+			}
+			validIndices = append(validIndices, idx)
+			rows = append(rows, c)
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows)
+		if res.Error != nil {
+			return res.Error
+		}
+		if len(rows) == 1 && res.RowsAffected == 1 && rows[0].ID > 0 {
+			cp := rows[0]
+			results[validIndices[0]].Comment = &cp
+			return nil
+		}
+
+		pairs := make([][]any, 0, len(rows))
+		for _, r := range rows {
+			pairs = append(pairs, []any{r.UserID, r.RequestID})
+		}
+		var persisted []model.Comment
+		if err := tx.Where("(user_id, request_id) IN ?", pairs).Find(&persisted).Error; err != nil {
+			return err
+		}
+		byKey := make(map[reqKey]model.Comment, len(persisted))
+		for _, p := range persisted {
+			byKey[reqKey{userID: p.UserID, requestID: p.RequestID}] = p
+		}
+		for _, idx := range validIndices {
+			in := inputs[idx]
+			existing, ok := byKey[reqKey{userID: in.UserID, requestID: in.Req.RequestID}]
+			if !ok {
+				results[idx].Err = gorm.ErrRecordNotFound
+				continue
+			}
+			if err := matchCommentRequest(&existing, in.TargetType, in.TargetID, in.Req); err != nil {
+				results[idx].Err = err
+				continue
+			}
+			cp := existing
+			results[idx].Comment = &cp
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+
+	if txErr != nil {
+		for _, idx := range dedup {
+			if results[idx].Err == nil && results[idx].Comment == nil {
+				results[idx].Err = txErr
+			}
+		}
+	}
+
+	for i, first := range dupOf {
+		if first < 0 {
+			continue
+		}
+		if results[first].Err != nil {
+			results[i].Err = results[first].Err
+			continue
+		}
+		if results[first].Comment == nil {
+			results[i].Err = gorm.ErrRecordNotFound
+			continue
+		}
+		in := inputs[i]
+		if err := matchCommentRequest(results[first].Comment, in.TargetType, in.TargetID, in.Req); err != nil {
+			results[i].Err = err
+			continue
+		}
+		cp := *results[first].Comment
+		results[i].Comment = &cp
+	}
+	return results
 }
 func ListVideoComments(ctx context.Context, videoID, rootID uint64, before time.Time, beforeID uint64, limit int) ([]model.CommentView, error) {
 	return ListComments(ctx, model.CommentTargetVideo, videoID, rootID, before, beforeID, limit)

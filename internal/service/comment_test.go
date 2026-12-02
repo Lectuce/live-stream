@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"gorm.io/gorm"
 	"live-stream/internal/dao"
 	"live-stream/internal/model"
+	"live-stream/internal/repo"
 )
 
 func TestNormalizeComment(t *testing.T) {
@@ -97,6 +100,66 @@ func TestCommentPaginationCursorUsesLastReturnedRow(t *testing.T) {
 	cursor, err := decodeCommentCursor(page.NextCursor, "video", 7, 0)
 	if err != nil || cursor.ID != 20 || !cursor.Time.Equal(stamp) {
 		t.Fatal(cursor, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateCommentCoalescesConcurrentRetriesAndRejectsTamper(t *testing.T) {
+	conn, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: conn, SkipInitializeWithVersion: true}), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := dao.SC
+	dao.SC = &model.StorageContainer{Db: db}
+	defer func() { dao.SC = previous }()
+
+	reqID := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT `video_id` FROM `videos` WHERE .*video_id IN .*FOR SHARE").
+		WithArgs(uint64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"video_id"}).AddRow(7))
+	mock.ExpectExec("INSERT INTO `comments`.*ON DUPLICATE KEY UPDATE").
+		WillReturnResult(sqlmock.NewResult(777, 1))
+	mock.ExpectCommit()
+
+	var wg sync.WaitGroup
+	ids := make([]uint64, 20)
+	errs := make([]error, 20)
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			c, callErr := CreateVideoComment(context.Background(), 7, 9, model.CreateCommentRequest{
+				Content:   "same comment",
+				RequestID: reqID,
+			})
+			errs[idx] = callErr
+			if c != nil {
+				ids[idx] = c.ID
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	for i := 0; i < 20; i++ {
+		if errs[i] != nil || ids[i] != 777 {
+			t.Fatalf("caller %d failed: id=%d err=%v", i, ids[i], errs[i])
+		}
+	}
+
+	_, tamperErr := CreateVideoComment(context.Background(), 7, 9, model.CreateCommentRequest{
+		Content:   "tampered comment",
+		RequestID: reqID,
+	})
+	if !errors.Is(tamperErr, repo.ErrCommentRequest) {
+		t.Fatalf("expected ErrCommentRequest on tampered retry, got %v", tamperErr)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

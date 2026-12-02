@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"live-stream/internal/dao"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
 )
@@ -44,6 +45,9 @@ func CreateComment(ctx context.Context, targetType string, targetID, userID uint
 	req, err := normalizeComment(req)
 	if err != nil {
 		return nil, err
+	}
+	if req.ParentID == 0 && dao.SC != nil && dao.SC.Db != nil {
+		return createRootCommentCoalesced(ctx, targetType, targetID, userID, req)
 	}
 	return repo.CreateComment(ctx, targetType, targetID, userID, req)
 }

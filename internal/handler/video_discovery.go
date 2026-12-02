@@ -2,12 +2,13 @@ package handler
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
+	"hash/fnv"
 	"log"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -32,18 +33,73 @@ func discoveryError(c *gin.Context, err error) {
 	}
 }
 
-// Read requests are IP-limited when Redis is healthy; bounded SQL fallback is
-// still available during cache failures. No global guest-user bucket.
-func discoveryReadAllowed(c *gin.Context) bool {
-	c.Header("Cache-Control", "private, no-store")
-	if dao.SC == nil || dao.SC.Redis == nil {
+type discoveryIPWindow struct {
+	window int64
+	count  int
+}
+
+type discoveryIPShard struct {
+	mu      sync.Mutex
+	entries map[string]discoveryIPWindow
+}
+
+var discoveryIPLimiter = func() [64]discoveryIPShard {
+	var shards [64]discoveryIPShard
+	for i := range shards {
+		shards[i].entries = make(map[string]discoveryIPWindow, 64)
+	}
+	return shards
+}()
+
+func allowLocalDiscoveryIP(ip string, now time.Time) bool {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(ip))
+	shard := &discoveryIPLimiter[h.Sum32()&63]
+	win := now.Unix() / 60
+
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	if len(shard.entries) > 1024 {
+		for k, v := range shard.entries {
+			if v.window != win {
+				delete(shard.entries, k)
+			}
+		}
+		if len(shard.entries) > 2048 {
+			shard.entries = make(map[string]discoveryIPWindow, 64)
+		}
+	}
+	cur := shard.entries[ip]
+	if cur.window != win {
+		cur = discoveryIPWindow{window: win, count: 1}
+		shard.entries[ip] = cur
 		return true
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 150*time.Millisecond)
-	defer cancel()
-	key := fmt.Sprintf("discovery:read:%x", sha256.Sum256([]byte(c.ClientIP())))
-	n, e := dao.SC.Redis.Eval(ctx, `local n=redis.call('INCR',KEYS[1]);if n==1 then redis.call('EXPIRE',KEYS[1],60) end;return n`, []string{key}).Int()
-	if e == nil && n > 120 {
+	cur.count++
+	shard.entries[ip] = cur
+	return cur.count <= 120
+}
+
+// Read requests are IP-limited with an in-process sharded 60s fixed window so
+// hot feed reads do not pay a per-request Redis Lua RTT. Optional distributed
+// Redis mode remains available when VIDEO_DISCOVERY_REDIS_RATE_LIMIT=1.
+func discoveryReadAllowed(c *gin.Context) bool {
+	c.Header("Cache-Control", "private, no-store")
+	if os.Getenv("VIDEO_DISCOVERY_REDIS_RATE_LIMIT") == "1" && dao.SC != nil && dao.SC.Redis != nil {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 150*time.Millisecond)
+		defer cancel()
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(c.ClientIP()))
+		key := "discovery:read:" + strconv.FormatUint(h.Sum64(), 16)
+		n, e := dao.SC.Redis.Eval(ctx, `local n=redis.call('INCR',KEYS[1]);if n==1 then redis.call('EXPIRE',KEYS[1],60) end;return n`, []string{key}).Int()
+		if e == nil && n > 120 {
+			c.Header("Retry-After", "60")
+			c.JSON(429, gin.H{"message": "浏览请求过于频繁，请稍后重试"})
+			return false
+		}
+		return true
+	}
+	if !allowLocalDiscoveryIP(c.ClientIP(), time.Now()) {
 		c.Header("Retry-After", "60")
 		c.JSON(429, gin.H{"message": "浏览请求过于频繁，请稍后重试"})
 		return false
@@ -59,9 +115,13 @@ func VideoDiscovery(c *gin.Context) {
 		discoveryError(c, service.ErrInvalidFeedCursor)
 		return
 	}
-	p, e := service.GetVideoDiscovery(c.Request.Context(), c.DefaultQuery("sort", "recommended"), c.Query("category"), c.Query("cursor"), limit)
+	rawJSON, p, e := service.GetVideoDiscoveryResponse(c.Request.Context(), c.DefaultQuery("sort", "recommended"), c.Query("category"), c.Query("cursor"), limit)
 	if e != nil {
 		discoveryError(c, e)
+		return
+	}
+	if len(rawJSON) > 0 {
+		c.Data(200, "application/json; charset=utf-8", rawJSON)
 		return
 	}
 	c.JSON(200, gin.H{"data": p})

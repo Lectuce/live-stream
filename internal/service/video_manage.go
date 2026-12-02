@@ -86,6 +86,7 @@ func UnpublishVideo(ctx context.Context, id, ownerID uint64) (*model.OwnerVideo,
 	if err != nil {
 		return nil, err
 	}
+	InvalidatePublicVideoCache(id)
 	result := model.ToOwnerVideo(*video)
 	return &result, nil
 }
@@ -98,5 +99,6 @@ func DeleteVideo(ctx context.Context, id, ownerID uint64) error {
 	if rows == 0 {
 		return ErrVideoNotFound
 	}
+	InvalidatePublicVideoCache(id)
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -328,6 +329,18 @@ func GetDanmaHistory(c *gin.Context) {
 }
 
 func ReplayDanmaHistory(c *gin.Context) {
+	replayDanmaHistory(c, nil)
+}
+
+// ReplayDanmaHistoryWithGate enforces gate limits on cache-miss backend work
+// while serving cached replay responses with zero lock or JSON re-encoding cost.
+func ReplayDanmaHistoryWithGate(gate *middleware.ReplayGate) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		replayDanmaHistory(c, gate)
+	}
+}
+
+func replayDanmaHistory(c *gin.Context, gate *middleware.ReplayGate) {
 	roomID, err := strconv.ParseUint(c.Param("room_id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "room id格式错误"})
@@ -344,8 +357,26 @@ func ReplayDanmaHistory(c *gin.Context) {
 		return
 	}
 
-	data, err := service.ReplayDanmaHistory(c.Request.Context(), roomID, afterSeq, limit)
-	if err == service.ErrReplayBusy {
+	started := time.Now()
+	gateUsed := false
+	var acquire func(uint64) (func(int), time.Duration, bool)
+	if gate != nil {
+		acquire = func(id uint64) (func(int), time.Duration, bool) {
+			gateUsed = true
+			release, ok := gate.TryAcquire(id)
+			if !ok {
+				return nil, 0, false
+			}
+			return release, gate.Timeout(), true
+		}
+	}
+	rawJSON, data, err := service.GetOrLoadReplayResponse(c.Request.Context(), roomID, afterSeq, limit, acquire)
+	if errors.Is(err, service.ErrReplayRateLimited) {
+		c.Header("Retry-After", "1")
+		c.AbortWithStatusJSON(429, gin.H{"message": "消息同步繁忙，请稍后重试", "code": "replay_busy"})
+		return
+	}
+	if errors.Is(err, service.ErrReplayBusy) {
 		c.Header("Retry-After", "1")
 		c.JSON(429, gin.H{"message": "消息同步繁忙，请稍后重试"})
 		return
@@ -353,6 +384,13 @@ func ReplayDanmaHistory(c *gin.Context) {
 	if err != nil {
 		log.Printf("replay danma history failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"message": "恢复历史弹幕失败"})
+		return
+	}
+	if len(rawJSON) > 0 {
+		if gate != nil && !gateUsed {
+			middleware.RecordReplayFastHit(len(rawJSON), time.Since(started))
+		}
+		c.Data(http.StatusOK, "application/json; charset=utf-8", rawJSON)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{

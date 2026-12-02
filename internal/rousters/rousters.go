@@ -53,9 +53,7 @@ func SetUpRousters(r *gin.Engine, hub *ws.Hub) {
 			rooms.GET("/:room_id/messages", func(c *gin.Context) {
 				handler.GetDanmaHistory(c)
 			})
-			rooms.GET("/:room_id/messages/replay", middleware.ReplayLimit(), func(c *gin.Context) {
-				handler.ReplayDanmaHistory(c)
-			})
+			rooms.GET("/:room_id/messages/replay", handler.ReplayDanmaHistoryWithGate(middleware.NewReplayGate()))
 			rooms.Use(middleware.Auth)
 			{
 				rooms.POST("", func(c *gin.Context) {

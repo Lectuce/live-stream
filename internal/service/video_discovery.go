@@ -167,30 +167,56 @@ func videoCandidates(ctx context.Context, mode, category string) ([]uint64, erro
 }
 const videoDiscoveryFirstPageCacheTTL = 1500 * time.Millisecond
 
-var videoFirstPageCache = newTTLPageCache(videoDiscoveryFirstPageCacheTTL, 256, func(p *model.VideoDiscoveryPage) *model.VideoDiscoveryPage {
-	if p == nil {
-		return nil
+type cachedVideoDiscoveryEntry struct {
+	page    *model.VideoDiscoveryPage
+	rawJSON []byte
+}
+
+var videoFirstPageCache = newTTLPageCache(videoDiscoveryFirstPageCacheTTL, 256, func(v cachedVideoDiscoveryEntry) cachedVideoDiscoveryEntry {
+	if v.page == nil {
+		return v
 	}
-	cp := *p
-	return &cp
+	cp := *v.page
+	return cachedVideoDiscoveryEntry{
+		page:    &cp,
+		rawJSON: v.rawJSON,
+	}
 })
 
-func loadOrCacheVideoFirstPage(ctx context.Context, key string, loader func() (*model.VideoDiscoveryPage, error)) (*model.VideoDiscoveryPage, error) {
+func loadOrCacheVideoFirstPage(ctx context.Context, key string, loader func() (cachedVideoDiscoveryEntry, error)) (cachedVideoDiscoveryEntry, error) {
 	if dao.SC == nil || dao.SC.Db == nil {
 		return loader()
 	}
 	return videoFirstPageCache.getOrLoad(ctx, dao.SC.Db, dao.SC.Redis, key, loader)
 }
 
+func wrapCachedVideoFirstPage(p *model.VideoDiscoveryPage) cachedVideoDiscoveryEntry {
+	if p == nil {
+		return cachedVideoDiscoveryEntry{}
+	}
+	raw, err := json.Marshal(struct {
+		Data *model.VideoDiscoveryPage `json:"data"`
+	}{Data: p})
+	if err != nil {
+		raw = nil
+	}
+	return cachedVideoDiscoveryEntry{page: p, rawJSON: raw}
+}
+
 func GetVideoDiscovery(ctx context.Context, mode, category, raw string, limit int) (*model.VideoDiscoveryPage, error) {
+	_, page, err := GetVideoDiscoveryResponse(ctx, mode, category, raw, limit)
+	return page, err
+}
+
+func GetVideoDiscoveryResponse(ctx context.Context, mode, category, raw string, limit int) ([]byte, *model.VideoDiscoveryPage, error) {
 	if limit < 1 || limit > 50 || (mode != "latest" && mode != "hot" && mode != "recommended") || (category != "" && !model.ValidVideoCategory(category)) {
-		return nil, ErrInvalidFeedCursor
+		return nil, nil, ErrInvalidFeedCursor
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	c, e := decodeVideoCursor(raw, mode, category)
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	if mode == "latest" {
 		buildLatest := func() (*model.VideoDiscoveryPage, error) {
@@ -217,35 +243,43 @@ func GetVideoDiscovery(ctx context.Context, mode, category, raw string, limit in
 		}
 		if raw == "" {
 			key := fmt.Sprintf("latest:%s:%d", category, limit)
-			return loadOrCacheVideoFirstPage(ctx, key, buildLatest)
+			entry, err := loadOrCacheVideoFirstPage(ctx, key, func() (cachedVideoDiscoveryEntry, error) {
+				p, err := buildLatest()
+				if err != nil {
+					return cachedVideoDiscoveryEntry{}, err
+				}
+				return wrapCachedVideoFirstPage(p), nil
+			})
+			return entry.rawJSON, entry.page, err
 		}
-		return buildLatest()
+		p, err := buildLatest()
+		return nil, p, err
 	}
 
-	var snapshot dao.VideoSnapshot
-	redisCtx, stop := context.WithTimeout(ctx, time.Second)
-	if raw != "" {
-		snapshot, e = dao.VideoSnapshotRead(redisCtx, c.Snapshot)
-		stop()
-	} else {
-		stop()
-		c.Snapshot, snapshot, e = dao.VideoSnapshotCurrent(ctx, mode, category, func() ([]uint64, error) { return videoCandidates(ctx, mode, category) })
-	}
-	if e != nil {
-		if raw == "" && (errors.Is(e, dao.ErrVideoDiscoveryUnavailable) || errors.Is(e, dao.ErrVideoSnapshotExpired)) {
-			fallback, err := GetVideoDiscovery(ctx, "latest", category, "", limit)
-			if fallback != nil {
-				fallback.Degraded = true
-			}
-			return fallback, err
-		}
-		return nil, e
-	}
-	if snapshot.Mode != mode || snapshot.Category != category || c.Offset > len(snapshot.IDs) {
-		return nil, ErrInvalidFeedCursor
-	}
-	buildSnapshotPage := func() (*model.VideoDiscoveryPage, error) {
+	buildSnapshotFirstOrPaged := func() (*model.VideoDiscoveryPage, error) {
 		cur := c
+		var snapshot dao.VideoSnapshot
+		redisCtx, stop := context.WithTimeout(ctx, time.Second)
+		if raw != "" {
+			snapshot, e = dao.VideoSnapshotRead(redisCtx, cur.Snapshot)
+			stop()
+		} else {
+			stop()
+			cur.Snapshot, snapshot, e = dao.VideoSnapshotCurrent(ctx, mode, category, func() ([]uint64, error) { return videoCandidates(ctx, mode, category) })
+		}
+		if e != nil {
+			if raw == "" && (errors.Is(e, dao.ErrVideoDiscoveryUnavailable) || errors.Is(e, dao.ErrVideoSnapshotExpired)) {
+				fallback, err := GetVideoDiscovery(ctx, "latest", category, "", limit)
+				if fallback != nil {
+					fallback.Degraded = true
+				}
+				return fallback, err
+			}
+			return nil, e
+		}
+		if snapshot.Mode != mode || snapshot.Category != category || cur.Offset > len(snapshot.IDs) {
+			return nil, ErrInvalidFeedCursor
+		}
 		page := &model.VideoDiscoveryPage{Items: make([]model.VideoCard, 0), Mode: mode}
 		// Fetch a bounded window first (min 60) to avoid fetching 480+ rows on every page;
 		// only fall back to the remaining tail if heavy tombstones prevent filling limit.
@@ -300,10 +334,20 @@ func GetVideoDiscovery(ctx context.Context, mode, category, raw string, limit in
 		return page, nil
 	}
 	if raw == "" {
-		key := fmt.Sprintf("%s:%s:%d:%s", mode, category, limit, c.Snapshot)
-		return loadOrCacheVideoFirstPage(ctx, key, buildSnapshotPage)
+		// Key by (mode, category, limit) BEFORE VideoSnapshotCurrent so hot first-page
+		// traffic hits local memory without an extra Redis GET feed:video:current RTT.
+		key := fmt.Sprintf("first:%s:%s:%d", mode, category, limit)
+		entry, err := loadOrCacheVideoFirstPage(ctx, key, func() (cachedVideoDiscoveryEntry, error) {
+			p, err := buildSnapshotFirstOrPaged()
+			if err != nil {
+				return cachedVideoDiscoveryEntry{}, err
+			}
+			return wrapCachedVideoFirstPage(p), nil
+		})
+		return entry.rawJSON, entry.page, err
 	}
-	return buildSnapshotPage()
+	p, err := buildSnapshotFirstOrPaged()
+	return nil, p, err
 }
 
 type discoverySearchCursor struct {
