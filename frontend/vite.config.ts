@@ -1,8 +1,49 @@
 import { sites } from '@openai/sites-vite-plugin';
 import tailwindcss from '@tailwindcss/postcss';
+import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 import vinext from 'vinext';
 import { defineConfig, loadEnv, type ProxyOptions } from 'vite';
 import hostingConfig from './.openai/hosting.json';
+
+// 解析 VS Code 的 code.cmd 路径（Windows 上 spawn 不能直接执行 code）。
+function resolveCodeCommand(): string {
+  const candidates = [
+    join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'bin', 'code.cmd'),
+    'D:\\Microsoft VS Code\\bin\\code.cmd',
+    'C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd',
+    'C:\\Program Files (x86)\\Microsoft VS Code\\bin\\code.cmd',
+  ];
+
+  return candidates.find((candidate) => candidate && fs.existsSync(candidate)) ?? 'code.cmd';
+}
+
+// 根据路由路径映射到 app 目录下对应的页面文件，例如：
+// /live -> app/live/page.tsx；/rooms/123 -> app/rooms/[id]/page.tsx
+function resolveRouteToFile(routePath: string): string | null {
+  const normalized = routePath.split('?')[0].split('#')[0];
+  const segments = normalized.split('/').filter(Boolean);
+  const candidates: string[][] = [
+    ['app', ...segments, 'page.tsx'],
+    ['app', ...segments, 'page.ts'],
+  ];
+
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const dynamicSegments = [...segments];
+    dynamicSegments[i] = `[${dynamicSegments[i]}]`;
+    candidates.push(['app', ...dynamicSegments, 'page.tsx']);
+  }
+
+  for (const candidate of candidates) {
+    const fullPath = join(process.cwd(), ...candidate);
+    if (fs.existsSync(fullPath)) {
+      return fullPath;
+    }
+  }
+
+  return null;
+}
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
   '00000000-0000-4000-8000-000000000000';
@@ -75,6 +116,35 @@ export default defineConfig(async ({ mode }) => {
     plugins: [
       vinext(),
       sites(),
+      {
+        name: 'auto-open-route-file',
+        configureServer(server) {
+          server.middlewares.use('/__open-route', (req, res) => {
+            try {
+              const url = new URL(req.url ?? '', 'http://localhost');
+              const routePath = url.searchParams.get('path') || '/';
+              const filePath = resolveRouteToFile(routePath);
+
+              if (filePath) {
+                const child = spawn(`"${resolveCodeCommand()}"`, [filePath], {
+                  stdio: 'ignore',
+                  shell: true,
+                });
+                child.on('error', () => {
+                  // 找不到 VS Code 时静默处理，避免拖垮开发服务器
+                });
+                child.unref();
+              }
+
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: true, path: routePath, file: filePath }));
+            } catch (error) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ ok: false, error: String(error) }));
+            }
+          });
+        },
+      },
       cloudflare({
         viteEnvironment: { name: 'rsc', childEnvironments: ['ssr'] },
         config: localBindingConfig,

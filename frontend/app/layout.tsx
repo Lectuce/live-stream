@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { AuthProvider } from '@/components/auth-provider';
+import { DevRouteBridge } from './dev-route-bridge';
 
 export const metadata: Metadata = {
   title: 'LIVE NOW · 视频与直播社区',
@@ -14,7 +15,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN" className="dark">
-      <body><AuthProvider>{children}</AuthProvider></body>
+      <body>
+        <DevRouteBridge />
+        <AuthProvider>{children}</AuthProvider>
+      </body>
     </html>
   );
 }
