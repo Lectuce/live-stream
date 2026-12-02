@@ -1,0 +1,2673 @@
+{
+  "environment": {
+    "recorded_at": "2026-12-02T20:57:56.756645221+08:00",
+    "os": "linux",
+    "arch": "amd64",
+    "cpu_cores": 2,
+    "cpu_model": "Intel(R) Xeon(R) Gold 6148 CPU @ 2.40GHz",
+    "memory_mb": 3723,
+    "bandwidth_note": "loopback",
+    "data_scale": {
+      "users": 1001,
+      "rooms": 500,
+      "videos": 500,
+      "follows": 1000,
+      "root_comments": 8000,
+      "reply_comments": 2000,
+      "comment_likes": 20000,
+      "danmas": 2000,
+      "sessions": 500
+    },
+    "concurrency": {
+      "community": 100,
+      "feed": 100,
+      "review": 20
+    },
+    "total_duration_seconds": 431.152700433
+  },
+  "warmup_ran": true,
+  "rounds": [
+    {
+      "round": 1,
+      "duration_ms": 142865.515,
+      "reliability": {
+        "namespace": "rb20261202T204828bda977",
+        "room_id": 43520,
+        "like_initial_count": 499,
+        "like_unique_messages": 10000,
+        "like_expected_count": 10499,
+        "like_actual_count": 10499,
+        "like_duplicate_count": 0,
+        "danma_unique_messages": 500,
+        "danma_duplicate_db_rows": 0,
+        "replay_lag_clean_ms": 1092.231,
+        "outage_seconds": 30,
+        "outage_messages_written": 2561,
+        "outage_peak_lag": 2561,
+        "backlog_recovery_ms": 1130.83,
+        "ws_e2e_recovery_ms": 733.086,
+        "last_backlogged_message_id": "2315b6f7-4f41-41ed-b806-38294ef5f3d0",
+        "last_backlogged_ws_observed": true,
+        "consumer_control_mode": "diagnostics-api",
+        "passed": true
+      },
+      "replay": {
+        "cases": [
+          {
+            "name": "redis",
+            "concurrency": 100,
+            "room_id": 43519,
+            "after_seq": 1001,
+            "requests": 1000,
+            "duration_ms": 1095.453,
+            "requests_per_second": 912.8641009016295,
+            "redis_hit_rate": 1,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 0,
+              "redis": 1000
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 0.987,
+              "p50_ms": 91.725,
+              "p95_ms": 196.986,
+              "p99_ms": 219.716,
+              "max_ms": 271.267
+            },
+            "latency_by_source": {
+              "redis": {
+                "count": 1000,
+                "min_ms": 0.987,
+                "p50_ms": 91.725,
+                "p95_ms": 196.986,
+                "p99_ms": 219.716,
+                "max_ms": 271.267
+              }
+            }
+          },
+          {
+            "name": "redis",
+            "concurrency": 500,
+            "room_id": 43519,
+            "after_seq": 1001,
+            "requests": 1000,
+            "duration_ms": 604.379,
+            "requests_per_second": 1654.588487834932,
+            "redis_hit_rate": 1,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 0,
+              "redis": 1000
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 6.009,
+              "p50_ms": 216.01,
+              "p95_ms": 481.3,
+              "p99_ms": 527.061,
+              "max_ms": 582.126
+            },
+            "latency_by_source": {
+              "redis": {
+                "count": 1000,
+                "min_ms": 6.009,
+                "p50_ms": 216.01,
+                "p95_ms": 481.3,
+                "p99_ms": 527.061,
+                "max_ms": 582.126
+              }
+            }
+          },
+          {
+            "name": "redis",
+            "concurrency": 1000,
+            "room_id": 43519,
+            "after_seq": 1001,
+            "requests": 1000,
+            "duration_ms": 503.919,
+            "requests_per_second": 1984.4430893740955,
+            "redis_hit_rate": 1,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 0,
+              "redis": 1000
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 5.987,
+              "p50_ms": 270.67,
+              "p95_ms": 421.302,
+              "p99_ms": 424.616,
+              "max_ms": 456.207
+            },
+            "latency_by_source": {
+              "redis": {
+                "count": 1000,
+                "min_ms": 5.987,
+                "p50_ms": 270.67,
+                "p95_ms": 421.302,
+                "p99_ms": 424.616,
+                "max_ms": 456.207
+              }
+            }
+          },
+          {
+            "name": "mysql",
+            "concurrency": 100,
+            "room_id": 43519,
+            "after_seq": 0,
+            "requests": 1000,
+            "duration_ms": 431.379,
+            "requests_per_second": 2318.146205555365,
+            "redis_hit_rate": 0,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 1000,
+              "redis": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 1.564,
+              "p50_ms": 39.96,
+              "p95_ms": 64.215,
+              "p99_ms": 73.976,
+              "max_ms": 101.114
+            },
+            "latency_by_source": {
+              "mysql": {
+                "count": 1000,
+                "min_ms": 1.564,
+                "p50_ms": 39.96,
+                "p95_ms": 64.215,
+                "p99_ms": 73.976,
+                "max_ms": 101.114
+              }
+            }
+          },
+          {
+            "name": "mysql",
+            "concurrency": 500,
+            "room_id": 43519,
+            "after_seq": 0,
+            "requests": 1000,
+            "duration_ms": 425.323,
+            "requests_per_second": 2351.152480516769,
+            "redis_hit_rate": 0,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 1000,
+              "redis": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 10.221,
+              "p50_ms": 163.8,
+              "p95_ms": 272.036,
+              "p99_ms": 296.085,
+              "max_ms": 329.347
+            },
+            "latency_by_source": {
+              "mysql": {
+                "count": 1000,
+                "min_ms": 10.221,
+                "p50_ms": 163.8,
+                "p95_ms": 272.036,
+                "p99_ms": 296.085,
+                "max_ms": 329.347
+              }
+            }
+          },
+          {
+            "name": "mysql",
+            "concurrency": 1000,
+            "room_id": 43519,
+            "after_seq": 0,
+            "requests": 1000,
+            "duration_ms": 493.531,
+            "requests_per_second": 2026.2145191120546,
+            "redis_hit_rate": 0,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 1000,
+              "redis": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 47.995,
+              "p50_ms": 261.809,
+              "p95_ms": 415.652,
+              "p99_ms": 426.302,
+              "max_ms": 434.557
+            },
+            "latency_by_source": {
+              "mysql": {
+                "count": 1000,
+                "min_ms": 47.995,
+                "p50_ms": 261.809,
+                "p95_ms": 415.652,
+                "p99_ms": 426.302,
+                "max_ms": 434.557
+              }
+            }
+          }
+        ]
+      },
+      "feed": {
+        "checks": [
+          {
+            "kind": "live",
+            "scenario": "static",
+            "snapshot_id": "7073dff5-894c-41c6-b551-7893a5f3b6c1",
+            "candidate_count": 500,
+            "eligible_expected_count": 500,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 1.482,
+              "p50_ms": 1.623,
+              "p95_ms": 2.834,
+              "p99_ms": 3.145,
+              "max_ms": 3.145
+            },
+            "passed": true
+          },
+          {
+            "kind": "live",
+            "scenario": "dynamic",
+            "snapshot_id": "f9528f0a-7a91-46ae-afdb-cc6cf3f9bbd6",
+            "candidate_count": 500,
+            "eligible_expected_count": 499,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 1.492,
+              "p50_ms": 1.787,
+              "p95_ms": 7.084,
+              "p99_ms": 13.309,
+              "max_ms": 13.309
+            },
+            "passed": true
+          },
+          {
+            "kind": "video_hot",
+            "scenario": "static",
+            "snapshot_id": "a6c6474c-acec-4331-b805-8c6a18745279",
+            "candidate_count": 500,
+            "eligible_expected_count": 500,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 2.77,
+              "p50_ms": 3.16,
+              "p95_ms": 4.429,
+              "p99_ms": 4.538,
+              "max_ms": 4.538
+            },
+            "passed": true
+          },
+          {
+            "kind": "video_hot",
+            "scenario": "dynamic",
+            "snapshot_id": "170cd8f8-e4f7-4bda-816a-f18db4b63099",
+            "candidate_count": 500,
+            "eligible_expected_count": 499,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 2.309,
+              "p50_ms": 3.44,
+              "p95_ms": 4.687,
+              "p99_ms": 4.794,
+              "max_ms": 4.794
+            },
+            "passed": true
+          },
+          {
+            "kind": "video_latest",
+            "scenario": "static",
+            "candidate_count": 1000,
+            "eligible_expected_count": 1000,
+            "returned_count": 1000,
+            "unique_count": 1000,
+            "pages": 50,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 50,
+              "min_ms": 1.483,
+              "p50_ms": 1.662,
+              "p95_ms": 2.237,
+              "p99_ms": 2.329,
+              "max_ms": 2.329
+            },
+            "passed": true
+          },
+          {
+            "kind": "following",
+            "scenario": "static",
+            "candidate_count": 300,
+            "eligible_expected_count": 300,
+            "returned_count": 300,
+            "unique_count": 300,
+            "pages": 15,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 15,
+              "min_ms": 3.623,
+              "p50_ms": 4.662,
+              "p95_ms": 8.023,
+              "p99_ms": 8.023,
+              "max_ms": 8.023
+            },
+            "passed": true
+          }
+        ],
+        "concurrent_latency": [
+          {
+            "feed": "live_hot",
+            "first_page": {
+              "name": "live_hot_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 203.943,
+              "requests_per_second": 2451.654609192305,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 5.546,
+                "p50_ms": 33.28,
+                "p95_ms": 59.382,
+                "p99_ms": 65.542,
+                "max_ms": 69.626
+              }
+            },
+            "next_page": {
+              "name": "live_hot_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 82.055,
+              "requests_per_second": 6093.420941939777,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.266,
+                "p50_ms": 12.082,
+                "p95_ms": 25.496,
+                "p99_ms": 30.694,
+                "max_ms": 34.135
+              }
+            }
+          },
+          {
+            "feed": "video_latest",
+            "first_page": {
+              "name": "video_latest_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 119.978,
+              "requests_per_second": 4167.398878649646,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.489,
+                "p50_ms": 19.037,
+                "p95_ms": 41.949,
+                "p99_ms": 47.291,
+                "max_ms": 58.198
+              }
+            },
+            "next_page": {
+              "name": "video_latest_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 945.444,
+              "requests_per_second": 528.8519737095711,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 17.266,
+                "p50_ms": 151.889,
+                "p95_ms": 340.015,
+                "p99_ms": 407.585,
+                "max_ms": 460.33
+              }
+            }
+          },
+          {
+            "feed": "video_hot",
+            "first_page": {
+              "name": "video_hot_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 187.389,
+              "requests_per_second": 2668.2353186528553,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.685,
+                "p50_ms": 20.435,
+                "p95_ms": 103.178,
+                "p99_ms": 107.972,
+                "max_ms": 110.678
+              }
+            },
+            "next_page": {
+              "name": "video_hot_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 1749.086,
+              "requests_per_second": 285.8635590910261,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 11.027,
+                "p50_ms": 256.219,
+                "p95_ms": 683.268,
+                "p99_ms": 800.956,
+                "max_ms": 919.047
+              }
+            }
+          },
+          {
+            "feed": "video_recommended",
+            "first_page": {
+              "name": "video_recommended_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 190.281,
+              "requests_per_second": 2627.68148720718,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 1.764,
+                "p50_ms": 20.247,
+                "p95_ms": 109.038,
+                "p99_ms": 112.732,
+                "max_ms": 119.202
+              }
+            },
+            "next_page": {
+              "name": "video_recommended_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 1989.71,
+              "requests_per_second": 251.29280005966214,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 33.211,
+                "p50_ms": 368.354,
+                "p95_ms": 616.879,
+                "p99_ms": 752.001,
+                "max_ms": 1030.207
+              }
+            }
+          },
+          {
+            "feed": "following",
+            "first_page": {
+              "name": "following_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 368.3,
+              "requests_per_second": 1357.5868799806367,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.252,
+                "p50_ms": 27.44,
+                "p95_ms": 223.921,
+                "p99_ms": 312.724,
+                "max_ms": 327.364
+              }
+            },
+            "next_page": {
+              "name": "following_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 147.527,
+              "requests_per_second": 3389.1879414184286,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.773,
+                "p50_ms": 19.254,
+                "p95_ms": 63.806,
+                "p99_ms": 83.867,
+                "max_ms": 87.064
+              }
+            }
+          }
+        ],
+        "passed": true
+      },
+      "review": {
+        "stale_rounds": 1000,
+        "stale_rejected": 1000,
+        "stale_rejection_rate": 1,
+        "stale_state_untouched": 1000,
+        "concurrent_rounds": 1000,
+        "concurrent_workers": 20,
+        "concurrent_consistent": 1000,
+        "concurrent_accuracy_rate": 1,
+        "review_tx_latency": {
+          "count": 20000,
+          "min_ms": 22.082,
+          "p50_ms": 41.983,
+          "p95_ms": 88.857,
+          "p99_ms": 121.852,
+          "max_ms": 217.767
+        },
+        "publish_latency": {
+          "count": 20,
+          "min_ms": 16.784,
+          "p50_ms": 24.96,
+          "p95_ms": 31.895,
+          "p99_ms": 32.926,
+          "max_ms": 32.926
+        },
+        "media_upload_cases": [
+          {
+            "case": "valid_2s_mp4",
+            "status_counts": {
+              "200": 1
+            },
+            "media_process_p95_ms": 184.412
+          },
+          {
+            "case": "invalid_format",
+            "status_counts": {
+              "415": 1
+            },
+            "media_process_p95_ms": 5.432
+          },
+          {
+            "case": "corrupt_mp4",
+            "status_counts": {
+              "415": 1
+            },
+            "media_process_p95_ms": 141.273
+          },
+          {
+            "case": "10_concurrent_uploads",
+            "status_counts": {
+              "200": 1,
+              "429": 9
+            },
+            "media_process_p95_ms": 203.498
+          }
+        ],
+        "passed": true
+      },
+      "community": {
+        "namespace": "rb20261202T204828bda977",
+        "checked_comments": 10000,
+        "checked_videos": 500,
+        "missing_comment_rows": 0,
+        "missing_video_rows": 0,
+        "comment_like_mismatches": 0,
+        "content_like_mismatches": 0,
+        "reply_relation_mismatches": 0,
+        "duplicate_request_groups": 0,
+        "http_idempotency": {
+          "comment_rounds": 5,
+          "comment_concurrent_per_request": 100,
+          "comment_passed_rounds": 5,
+          "comment_idempotency_rate": 1,
+          "mismatch_content_rejected": 5,
+          "like_concurrent_requests": 100,
+          "like_relation_rows": 1,
+          "like_count_delta": 1,
+          "chaos_requests": 400,
+          "chaos_checked_comments": 20,
+          "chaos_inconsistent_rows": 0,
+          "chaos_inconsistency_rate": 0
+        },
+        "read_write_latency": {
+          "comment_like_unlike": {
+            "name": "comment_like_unlike",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 190.198,
+            "requests_per_second": 2628.834388922504,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 1.377,
+              "p50_ms": 30.62,
+              "p95_ms": 58.651,
+              "p99_ms": 66.738,
+              "max_ms": 134.164
+            }
+          },
+          "create_comment": {
+            "name": "create_comment",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 715.727,
+            "requests_per_second": 698.5900163491999,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 20.815,
+              "p50_ms": 103.916,
+              "p95_ms": 260.64,
+              "p99_ms": 270.012,
+              "max_ms": 277.228
+            }
+          },
+          "favorite_unfavorite": {
+            "name": "favorite_unfavorite",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 577.334,
+            "requests_per_second": 866.0489532092284,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 23.977,
+              "p50_ms": 83.075,
+              "p95_ms": 193.795,
+              "p99_ms": 374.988,
+              "max_ms": 384.367
+            }
+          },
+          "reply_list": {
+            "name": "reply_list",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 59.237,
+            "requests_per_second": 8440.662119974591,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 0.259,
+              "p50_ms": 6.907,
+              "p95_ms": 17.701,
+              "p99_ms": 23.233,
+              "max_ms": 24.92
+            }
+          },
+          "root_comment_list": {
+            "name": "root_comment_list",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 134.722,
+            "requests_per_second": 3711.3271545575362,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 0.359,
+              "p50_ms": 20.495,
+              "p95_ms": 47.59,
+              "p99_ms": 57.145,
+              "max_ms": 61.919
+            }
+          }
+        },
+        "duration_ms": 3942.782,
+        "passed": true
+      }
+    },
+    {
+      "round": 2,
+      "duration_ms": 143633.783,
+      "reliability": {
+        "namespace": "rb20261202T204828bda977",
+        "room_id": 43520,
+        "like_initial_count": 10499,
+        "like_unique_messages": 10000,
+        "like_expected_count": 20499,
+        "like_actual_count": 20499,
+        "like_duplicate_count": 0,
+        "danma_unique_messages": 500,
+        "danma_duplicate_db_rows": 0,
+        "replay_lag_clean_ms": 1081.351,
+        "outage_seconds": 30,
+        "outage_messages_written": 2591,
+        "outage_peak_lag": 2591,
+        "backlog_recovery_ms": 617.807,
+        "ws_e2e_recovery_ms": 459.185,
+        "last_backlogged_message_id": "b07ce070-d41f-40f0-b381-1ef86ba1a0eb",
+        "last_backlogged_ws_observed": true,
+        "consumer_control_mode": "diagnostics-api",
+        "passed": true
+      },
+      "replay": {
+        "cases": [
+          {
+            "name": "redis",
+            "concurrency": 100,
+            "room_id": 43519,
+            "after_seq": 1001,
+            "requests": 1000,
+            "duration_ms": 502.045,
+            "requests_per_second": 1991.8513361836724,
+            "redis_hit_rate": 1,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 0,
+              "redis": 1000
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 0.416,
+              "p50_ms": 44.781,
+              "p95_ms": 82.43,
+              "p99_ms": 101.41,
+              "max_ms": 160.799
+            },
+            "latency_by_source": {
+              "redis": {
+                "count": 1000,
+                "min_ms": 0.416,
+                "p50_ms": 44.781,
+                "p95_ms": 82.43,
+                "p99_ms": 101.41,
+                "max_ms": 160.799
+              }
+            }
+          },
+          {
+            "name": "redis",
+            "concurrency": 500,
+            "room_id": 43519,
+            "after_seq": 1001,
+            "requests": 1000,
+            "duration_ms": 903.06,
+            "requests_per_second": 1107.3451778074118,
+            "redis_hit_rate": 1,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 0,
+              "redis": 1000
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 31.177,
+              "p50_ms": 311.454,
+              "p95_ms": 634.982,
+              "p99_ms": 716.959,
+              "max_ms": 761.083
+            },
+            "latency_by_source": {
+              "redis": {
+                "count": 1000,
+                "min_ms": 31.177,
+                "p50_ms": 311.454,
+                "p95_ms": 634.982,
+                "p99_ms": 716.959,
+                "max_ms": 761.083
+              }
+            }
+          },
+          {
+            "name": "redis",
+            "concurrency": 1000,
+            "room_id": 43519,
+            "after_seq": 1001,
+            "requests": 1000,
+            "duration_ms": 1040.445,
+            "requests_per_second": 961.1265291771771,
+            "redis_hit_rate": 1,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 0,
+              "redis": 1000
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 99.774,
+              "p50_ms": 589.716,
+              "p95_ms": 853.467,
+              "p99_ms": 884.546,
+              "max_ms": 903.337
+            },
+            "latency_by_source": {
+              "redis": {
+                "count": 1000,
+                "min_ms": 99.774,
+                "p50_ms": 589.716,
+                "p95_ms": 853.467,
+                "p99_ms": 884.546,
+                "max_ms": 903.337
+              }
+            }
+          },
+          {
+            "name": "mysql",
+            "concurrency": 100,
+            "room_id": 43519,
+            "after_seq": 0,
+            "requests": 1000,
+            "duration_ms": 1151.1,
+            "requests_per_second": 868.7335115682605,
+            "redis_hit_rate": 0,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 1000,
+              "redis": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 1.905,
+              "p50_ms": 77.232,
+              "p95_ms": 147.402,
+              "p99_ms": 173.564,
+              "max_ms": 198.355
+            },
+            "latency_by_source": {
+              "mysql": {
+                "count": 1000,
+                "min_ms": 1.905,
+                "p50_ms": 77.232,
+                "p95_ms": 147.402,
+                "p99_ms": 173.564,
+                "max_ms": 198.355
+              }
+            }
+          },
+          {
+            "name": "mysql",
+            "concurrency": 500,
+            "room_id": 43519,
+            "after_seq": 0,
+            "requests": 1000,
+            "duration_ms": 930.1,
+            "requests_per_second": 1075.1531307274347,
+            "redis_hit_rate": 0,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 1000,
+              "redis": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 97.042,
+              "p50_ms": 343.841,
+              "p95_ms": 521.677,
+              "p99_ms": 555.77,
+              "max_ms": 666.379
+            },
+            "latency_by_source": {
+              "mysql": {
+                "count": 1000,
+                "min_ms": 97.042,
+                "p50_ms": 343.841,
+                "p95_ms": 521.677,
+                "p99_ms": 555.77,
+                "max_ms": 666.379
+              }
+            }
+          },
+          {
+            "name": "mysql",
+            "concurrency": 1000,
+            "room_id": 43519,
+            "after_seq": 0,
+            "requests": 1000,
+            "duration_ms": 1025.659,
+            "requests_per_second": 974.981985647844,
+            "redis_hit_rate": 0,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 1000,
+              "redis": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 162.363,
+              "p50_ms": 532.644,
+              "p95_ms": 815.609,
+              "p99_ms": 836.965,
+              "max_ms": 971.174
+            },
+            "latency_by_source": {
+              "mysql": {
+                "count": 1000,
+                "min_ms": 162.363,
+                "p50_ms": 532.644,
+                "p95_ms": 815.609,
+                "p99_ms": 836.965,
+                "max_ms": 971.174
+              }
+            }
+          }
+        ]
+      },
+      "feed": {
+        "checks": [
+          {
+            "kind": "live",
+            "scenario": "static",
+            "snapshot_id": "e0338e13-b0de-41f5-b994-b1cde09b4548",
+            "candidate_count": 500,
+            "eligible_expected_count": 500,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 1.833,
+              "p50_ms": 2.057,
+              "p95_ms": 3.548,
+              "p99_ms": 6.303,
+              "max_ms": 6.303
+            },
+            "passed": true
+          },
+          {
+            "kind": "live",
+            "scenario": "dynamic",
+            "snapshot_id": "4912f148-ad99-4aa4-a7f3-538a4c13cfe8",
+            "candidate_count": 500,
+            "eligible_expected_count": 499,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 1.998,
+              "p50_ms": 2.691,
+              "p95_ms": 11.003,
+              "p99_ms": 11.214,
+              "max_ms": 11.214
+            },
+            "passed": true
+          },
+          {
+            "kind": "video_hot",
+            "scenario": "static",
+            "snapshot_id": "65bd55ad-f228-4e2f-ac6e-e743cbb5724c",
+            "candidate_count": 500,
+            "eligible_expected_count": 500,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 2.875,
+              "p50_ms": 8.492,
+              "p95_ms": 22.997,
+              "p99_ms": 23.315,
+              "max_ms": 23.315
+            },
+            "passed": true
+          },
+          {
+            "kind": "video_hot",
+            "scenario": "dynamic",
+            "snapshot_id": "2aae0974-b044-4a42-aff5-5c7893504590",
+            "candidate_count": 500,
+            "eligible_expected_count": 498,
+            "returned_count": 499,
+            "unique_count": 499,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 2.165,
+              "p50_ms": 4.076,
+              "p95_ms": 12.884,
+              "p99_ms": 14.462,
+              "max_ms": 14.462
+            },
+            "passed": true
+          },
+          {
+            "kind": "video_latest",
+            "scenario": "static",
+            "candidate_count": 1000,
+            "eligible_expected_count": 1000,
+            "returned_count": 1000,
+            "unique_count": 1000,
+            "pages": 50,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 50,
+              "min_ms": 1.719,
+              "p50_ms": 1.939,
+              "p95_ms": 2.403,
+              "p99_ms": 2.482,
+              "max_ms": 2.482
+            },
+            "passed": true
+          },
+          {
+            "kind": "following",
+            "scenario": "static",
+            "candidate_count": 300,
+            "eligible_expected_count": 300,
+            "returned_count": 300,
+            "unique_count": 300,
+            "pages": 15,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 15,
+              "min_ms": 3.394,
+              "p50_ms": 4.564,
+              "p95_ms": 7.857,
+              "p99_ms": 7.857,
+              "max_ms": 7.857
+            },
+            "passed": true
+          }
+        ],
+        "concurrent_latency": [
+          {
+            "feed": "live_hot",
+            "first_page": {
+              "name": "live_hot_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 202.608,
+              "requests_per_second": 2467.8154541740664,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 3.434,
+                "p50_ms": 31.382,
+                "p95_ms": 64.592,
+                "p99_ms": 110.052,
+                "max_ms": 147.833
+              }
+            },
+            "next_page": {
+              "name": "live_hot_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 80.825,
+              "requests_per_second": 6186.186470787919,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.312,
+                "p50_ms": 13.293,
+                "p95_ms": 26.128,
+                "p99_ms": 31.661,
+                "max_ms": 32.798
+              }
+            }
+          },
+          {
+            "feed": "video_latest",
+            "first_page": {
+              "name": "video_latest_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 122.954,
+              "requests_per_second": 4066.5543674122923,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.25,
+                "p50_ms": 18.245,
+                "p95_ms": 32.095,
+                "p99_ms": 52.904,
+                "max_ms": 56.812
+              }
+            },
+            "next_page": {
+              "name": "video_latest_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 920.474,
+              "requests_per_second": 543.1983690534153,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 11.221,
+                "p50_ms": 155.532,
+                "p95_ms": 295.64,
+                "p99_ms": 374.188,
+                "max_ms": 504.799
+              }
+            }
+          },
+          {
+            "feed": "video_hot",
+            "first_page": {
+              "name": "video_hot_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 281.706,
+              "requests_per_second": 1774.8971811824874,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 1.303,
+                "p50_ms": 25.854,
+                "p95_ms": 181.588,
+                "p99_ms": 185.206,
+                "max_ms": 212.708
+              }
+            },
+            "next_page": {
+              "name": "video_hot_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 1899.274,
+              "requests_per_second": 263.25841026180655,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 59.123,
+                "p50_ms": 338.94,
+                "p95_ms": 673.325,
+                "p99_ms": 923.834,
+                "max_ms": 966.565
+              }
+            }
+          },
+          {
+            "feed": "video_recommended",
+            "first_page": {
+              "name": "video_recommended_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 256.71,
+              "requests_per_second": 1947.718301377418,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.491,
+                "p50_ms": 32.971,
+                "p95_ms": 106.74,
+                "p99_ms": 113.601,
+                "max_ms": 130.9
+              }
+            },
+            "next_page": {
+              "name": "video_recommended_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 1789.935,
+              "requests_per_second": 279.3396361390952,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 21.115,
+                "p50_ms": 324.62,
+                "p95_ms": 557.541,
+                "p99_ms": 695.23,
+                "max_ms": 783.747
+              }
+            }
+          },
+          {
+            "feed": "following",
+            "first_page": {
+              "name": "following_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 366.924,
+              "requests_per_second": 1362.6789441713897,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.293,
+                "p50_ms": 14.457,
+                "p95_ms": 311.809,
+                "p99_ms": 355.944,
+                "max_ms": 361.475
+              }
+            },
+            "next_page": {
+              "name": "following_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 123.63,
+              "requests_per_second": 4044.2962384227167,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.443,
+                "p50_ms": 18.214,
+                "p95_ms": 47.836,
+                "p99_ms": 60.915,
+                "max_ms": 64.268
+              }
+            }
+          }
+        ],
+        "passed": true
+      },
+      "review": {
+        "stale_rounds": 1000,
+        "stale_rejected": 1000,
+        "stale_rejection_rate": 1,
+        "stale_state_untouched": 1000,
+        "concurrent_rounds": 1000,
+        "concurrent_workers": 20,
+        "concurrent_consistent": 1000,
+        "concurrent_accuracy_rate": 1,
+        "review_tx_latency": {
+          "count": 20000,
+          "min_ms": 21.77,
+          "p50_ms": 41.982,
+          "p95_ms": 85.157,
+          "p99_ms": 116.978,
+          "max_ms": 169.164
+        },
+        "publish_latency": {
+          "count": 20,
+          "min_ms": 14.656,
+          "p50_ms": 18.848,
+          "p95_ms": 25.105,
+          "p99_ms": 28.779,
+          "max_ms": 28.779
+        },
+        "media_upload_cases": [
+          {
+            "case": "valid_2s_mp4",
+            "status_counts": {
+              "200": 1
+            },
+            "media_process_p95_ms": 175.953
+          },
+          {
+            "case": "invalid_format",
+            "status_counts": {
+              "415": 1
+            },
+            "media_process_p95_ms": 3.303
+          },
+          {
+            "case": "corrupt_mp4",
+            "status_counts": {
+              "415": 1
+            },
+            "media_process_p95_ms": 165.594
+          },
+          {
+            "case": "10_concurrent_uploads",
+            "status_counts": {
+              "200": 1,
+              "429": 9
+            },
+            "media_process_p95_ms": 235.843
+          }
+        ],
+        "passed": true
+      },
+      "community": {
+        "namespace": "rb20261202T204828bda977",
+        "checked_comments": 10000,
+        "checked_videos": 500,
+        "missing_comment_rows": 0,
+        "missing_video_rows": 0,
+        "comment_like_mismatches": 0,
+        "content_like_mismatches": 0,
+        "reply_relation_mismatches": 0,
+        "duplicate_request_groups": 0,
+        "http_idempotency": {
+          "comment_rounds": 5,
+          "comment_concurrent_per_request": 100,
+          "comment_passed_rounds": 5,
+          "comment_idempotency_rate": 1,
+          "mismatch_content_rejected": 5,
+          "like_concurrent_requests": 100,
+          "like_relation_rows": 1,
+          "like_count_delta": 1,
+          "chaos_requests": 400,
+          "chaos_checked_comments": 20,
+          "chaos_inconsistent_rows": 0,
+          "chaos_inconsistency_rate": 0
+        },
+        "read_write_latency": {
+          "comment_like_unlike": {
+            "name": "comment_like_unlike",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 246.657,
+            "requests_per_second": 2027.0992191524615,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 8.383,
+              "p50_ms": 39.69,
+              "p95_ms": 84.381,
+              "p99_ms": 110.092,
+              "max_ms": 119.919
+            }
+          },
+          "create_comment": {
+            "name": "create_comment",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 988.918,
+            "requests_per_second": 505.60296310841187,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 29.502,
+              "p50_ms": 145.652,
+              "p95_ms": 407.29,
+              "p99_ms": 413.783,
+              "max_ms": 426.89
+            }
+          },
+          "favorite_unfavorite": {
+            "name": "favorite_unfavorite",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 723.004,
+            "requests_per_second": 691.5589014810362,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 33.335,
+              "p50_ms": 124.995,
+              "p95_ms": 242.395,
+              "p99_ms": 310.25,
+              "max_ms": 404.166
+            }
+          },
+          "reply_list": {
+            "name": "reply_list",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 159.115,
+            "requests_per_second": 3142.363206456355,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 0.483,
+              "p50_ms": 23.443,
+              "p95_ms": 53.894,
+              "p99_ms": 62.387,
+              "max_ms": 94.25
+            }
+          },
+          "root_comment_list": {
+            "name": "root_comment_list",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 248.444,
+            "requests_per_second": 2012.5244548890348,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 0.351,
+              "p50_ms": 31.223,
+              "p95_ms": 76.875,
+              "p99_ms": 96.785,
+              "max_ms": 98.777
+            }
+          }
+        },
+        "duration_ms": 5496.1,
+        "passed": true
+      }
+    },
+    {
+      "round": 3,
+      "duration_ms": 142859.799,
+      "reliability": {
+        "namespace": "rb20261202T204828bda977",
+        "room_id": 43520,
+        "like_initial_count": 20499,
+        "like_unique_messages": 10000,
+        "like_expected_count": 30499,
+        "like_actual_count": 30499,
+        "like_duplicate_count": 0,
+        "danma_unique_messages": 500,
+        "danma_duplicate_db_rows": 0,
+        "replay_lag_clean_ms": 1077.665,
+        "outage_seconds": 30,
+        "outage_messages_written": 2580,
+        "outage_peak_lag": 2580,
+        "backlog_recovery_ms": 615.678,
+        "ws_e2e_recovery_ms": 481.985,
+        "last_backlogged_message_id": "e86746da-1a86-4a77-8165-90879ad86e10",
+        "last_backlogged_ws_observed": true,
+        "consumer_control_mode": "diagnostics-api",
+        "passed": true
+      },
+      "replay": {
+        "cases": [
+          {
+            "name": "redis",
+            "concurrency": 100,
+            "room_id": 43519,
+            "after_seq": 1001,
+            "requests": 1000,
+            "duration_ms": 554.831,
+            "requests_per_second": 1802.3480334124613,
+            "redis_hit_rate": 1,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 0,
+              "redis": 1000
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 0.546,
+              "p50_ms": 44.284,
+              "p95_ms": 95.123,
+              "p99_ms": 156.762,
+              "max_ms": 241.174
+            },
+            "latency_by_source": {
+              "redis": {
+                "count": 1000,
+                "min_ms": 0.546,
+                "p50_ms": 44.284,
+                "p95_ms": 95.123,
+                "p99_ms": 156.762,
+                "max_ms": 241.174
+              }
+            }
+          },
+          {
+            "name": "redis",
+            "concurrency": 500,
+            "room_id": 43519,
+            "after_seq": 1001,
+            "requests": 1000,
+            "duration_ms": 614.473,
+            "requests_per_second": 1627.4107129859653,
+            "redis_hit_rate": 1,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 0,
+              "redis": 1000
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 0.225,
+              "p50_ms": 204.442,
+              "p95_ms": 500.164,
+              "p99_ms": 534.646,
+              "max_ms": 545.236
+            },
+            "latency_by_source": {
+              "redis": {
+                "count": 1000,
+                "min_ms": 0.225,
+                "p50_ms": 204.442,
+                "p95_ms": 500.164,
+                "p99_ms": 534.646,
+                "max_ms": 545.236
+              }
+            }
+          },
+          {
+            "name": "redis",
+            "concurrency": 1000,
+            "room_id": 43519,
+            "after_seq": 1001,
+            "requests": 1000,
+            "duration_ms": 464.962,
+            "requests_per_second": 2150.712165857158,
+            "redis_hit_rate": 1,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 0,
+              "redis": 1000
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 3.53,
+              "p50_ms": 282.375,
+              "p95_ms": 436.115,
+              "p99_ms": 445.886,
+              "max_ms": 449.128
+            },
+            "latency_by_source": {
+              "redis": {
+                "count": 1000,
+                "min_ms": 3.53,
+                "p50_ms": 282.375,
+                "p95_ms": 436.115,
+                "p99_ms": 445.886,
+                "max_ms": 449.128
+              }
+            }
+          },
+          {
+            "name": "mysql",
+            "concurrency": 100,
+            "room_id": 43519,
+            "after_seq": 0,
+            "requests": 1000,
+            "duration_ms": 466.305,
+            "requests_per_second": 2144.5165099924725,
+            "redis_hit_rate": 0,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 1000,
+              "redis": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 2.073,
+              "p50_ms": 39.289,
+              "p95_ms": 82.917,
+              "p99_ms": 94.381,
+              "max_ms": 139.033
+            },
+            "latency_by_source": {
+              "mysql": {
+                "count": 1000,
+                "min_ms": 2.073,
+                "p50_ms": 39.289,
+                "p95_ms": 82.917,
+                "p99_ms": 94.381,
+                "max_ms": 139.033
+              }
+            }
+          },
+          {
+            "name": "mysql",
+            "concurrency": 500,
+            "room_id": 43519,
+            "after_seq": 0,
+            "requests": 1000,
+            "duration_ms": 448.538,
+            "requests_per_second": 2229.4608605159324,
+            "redis_hit_rate": 0,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 1000,
+              "redis": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 4.68,
+              "p50_ms": 171.86,
+              "p95_ms": 264.576,
+              "p99_ms": 281.221,
+              "max_ms": 309.806
+            },
+            "latency_by_source": {
+              "mysql": {
+                "count": 1000,
+                "min_ms": 4.68,
+                "p50_ms": 171.86,
+                "p95_ms": 264.576,
+                "p99_ms": 281.221,
+                "max_ms": 309.806
+              }
+            }
+          },
+          {
+            "name": "mysql",
+            "concurrency": 1000,
+            "room_id": 43519,
+            "after_seq": 0,
+            "requests": 1000,
+            "duration_ms": 671.325,
+            "requests_per_second": 1489.5893893520952,
+            "redis_hit_rate": 0,
+            "status_counts": {
+              "200": 1000,
+              "429": 0,
+              "503": 0
+            },
+            "source_counts": {
+              "mysql": 1000,
+              "redis": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "successful_latency": {
+              "count": 1000,
+              "min_ms": 48.707,
+              "p50_ms": 289.548,
+              "p95_ms": 580.841,
+              "p99_ms": 611.885,
+              "max_ms": 636.391
+            },
+            "latency_by_source": {
+              "mysql": {
+                "count": 1000,
+                "min_ms": 48.707,
+                "p50_ms": 289.548,
+                "p95_ms": 580.841,
+                "p99_ms": 611.885,
+                "max_ms": 636.391
+              }
+            }
+          }
+        ]
+      },
+      "feed": {
+        "checks": [
+          {
+            "kind": "live",
+            "scenario": "static",
+            "snapshot_id": "40500af7-be74-4855-b911-5b1c388b761b",
+            "candidate_count": 500,
+            "eligible_expected_count": 500,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 1.833,
+              "p50_ms": 2.207,
+              "p95_ms": 5.724,
+              "p99_ms": 7.407,
+              "max_ms": 7.407
+            },
+            "passed": true
+          },
+          {
+            "kind": "live",
+            "scenario": "dynamic",
+            "snapshot_id": "648a40f4-e9ea-49a3-b613-4f27c6571e4f",
+            "candidate_count": 500,
+            "eligible_expected_count": 499,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 1.985,
+              "p50_ms": 2.452,
+              "p95_ms": 3.739,
+              "p99_ms": 4.642,
+              "max_ms": 4.642
+            },
+            "passed": true
+          },
+          {
+            "kind": "video_hot",
+            "scenario": "static",
+            "snapshot_id": "142f4e0b-26c9-4f55-be07-5e9cdd101653",
+            "candidate_count": 500,
+            "eligible_expected_count": 500,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 4.086,
+              "p50_ms": 5.961,
+              "p95_ms": 8.45,
+              "p99_ms": 10.981,
+              "max_ms": 10.981
+            },
+            "passed": true
+          },
+          {
+            "kind": "video_hot",
+            "scenario": "dynamic",
+            "snapshot_id": "a3ed82c8-f7bc-4da8-b112-a239354e4d79",
+            "candidate_count": 500,
+            "eligible_expected_count": 498,
+            "returned_count": 500,
+            "unique_count": 500,
+            "pages": 25,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 25,
+              "min_ms": 3.214,
+              "p50_ms": 5.9,
+              "p95_ms": 8.412,
+              "p99_ms": 9.054,
+              "max_ms": 9.054
+            },
+            "passed": true
+          },
+          {
+            "kind": "video_latest",
+            "scenario": "static",
+            "candidate_count": 1000,
+            "eligible_expected_count": 1000,
+            "returned_count": 1000,
+            "unique_count": 1000,
+            "pages": 50,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 50,
+              "min_ms": 2.417,
+              "p50_ms": 5.193,
+              "p95_ms": 8.622,
+              "p99_ms": 9.092,
+              "max_ms": 9.092
+            },
+            "passed": true
+          },
+          {
+            "kind": "following",
+            "scenario": "static",
+            "candidate_count": 300,
+            "eligible_expected_count": 300,
+            "returned_count": 300,
+            "unique_count": 300,
+            "pages": 15,
+            "duplicate_count": 0,
+            "duplicate_rate": 0,
+            "missing_count": 0,
+            "missing_rate": 0,
+            "extra_count": 0,
+            "order_matches_snapshot": true,
+            "page_latency": {
+              "count": 15,
+              "min_ms": 5.485,
+              "p50_ms": 8.795,
+              "p95_ms": 15.45,
+              "p99_ms": 15.45,
+              "max_ms": 15.45
+            },
+            "passed": true
+          }
+        ],
+        "concurrent_latency": [
+          {
+            "feed": "live_hot",
+            "first_page": {
+              "name": "live_hot_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 313.282,
+              "requests_per_second": 1596.0052371954255,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 15.427,
+                "p50_ms": 50.861,
+                "p95_ms": 97.277,
+                "p99_ms": 109.816,
+                "max_ms": 125.745
+              }
+            },
+            "next_page": {
+              "name": "live_hot_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 251.13,
+              "requests_per_second": 1991.0001219686676,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.272,
+                "p50_ms": 40.455,
+                "p95_ms": 88.69,
+                "p99_ms": 103.569,
+                "max_ms": 121.072
+              }
+            }
+          },
+          {
+            "feed": "video_latest",
+            "first_page": {
+              "name": "video_latest_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 264.922,
+              "requests_per_second": 1887.342816239501,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 7.636,
+                "p50_ms": 39.765,
+                "p95_ms": 104.851,
+                "p99_ms": 117.83,
+                "max_ms": 128.5
+              }
+            },
+            "next_page": {
+              "name": "video_latest_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 1648.715,
+              "requests_per_second": 303.2663342992993,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 18.434,
+                "p50_ms": 260.123,
+                "p95_ms": 612.406,
+                "p99_ms": 791.769,
+                "max_ms": 917.923
+              }
+            }
+          },
+          {
+            "feed": "video_hot",
+            "first_page": {
+              "name": "video_hot_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 327.49,
+              "requests_per_second": 1526.7604790342914,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 8.359,
+                "p50_ms": 45.363,
+                "p95_ms": 161.294,
+                "p99_ms": 172.527,
+                "max_ms": 174.895
+              }
+            },
+            "next_page": {
+              "name": "video_hot_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 2584.926,
+              "requests_per_second": 193.42909697664376,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 7.726,
+                "p50_ms": 470.464,
+                "p95_ms": 891.063,
+                "p99_ms": 1092.564,
+                "max_ms": 1294.74
+              }
+            }
+          },
+          {
+            "feed": "video_recommended",
+            "first_page": {
+              "name": "video_recommended_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 421.08,
+              "requests_per_second": 1187.4226257605715,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 1.265,
+                "p50_ms": 29.799,
+                "p95_ms": 272.11,
+                "p99_ms": 282.132,
+                "max_ms": 298.336
+              }
+            },
+            "next_page": {
+              "name": "video_recommended_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 2434.242,
+              "requests_per_second": 205.4027428529212,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 27.679,
+                "p50_ms": 408.541,
+                "p95_ms": 1021.61,
+                "p99_ms": 1496.665,
+                "max_ms": 1917.995
+              }
+            }
+          },
+          {
+            "feed": "following",
+            "first_page": {
+              "name": "following_first_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 396.14,
+              "requests_per_second": 1262.1771156247412,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.283,
+                "p50_ms": 16.727,
+                "p95_ms": 291.746,
+                "p99_ms": 376.242,
+                "max_ms": 382.117
+              }
+            },
+            "next_page": {
+              "name": "following_next_page",
+              "requests": 500,
+              "concurrency": 100,
+              "duration_ms": 155.357,
+              "requests_per_second": 3218.3826809558996,
+              "status_counts": {
+                "200": 500,
+                "429": 0,
+                "503": 0
+              },
+              "timeouts": 0,
+              "network_errors": 0,
+              "error_count": 0,
+              "error_rate": 0,
+              "latency": {
+                "count": 500,
+                "min_ms": 0.311,
+                "p50_ms": 27.005,
+                "p95_ms": 47.54,
+                "p99_ms": 56.26,
+                "max_ms": 66.523
+              }
+            }
+          }
+        ],
+        "passed": true
+      },
+      "review": {
+        "stale_rounds": 1000,
+        "stale_rejected": 1000,
+        "stale_rejection_rate": 1,
+        "stale_state_untouched": 1000,
+        "concurrent_rounds": 1000,
+        "concurrent_workers": 20,
+        "concurrent_consistent": 1000,
+        "concurrent_accuracy_rate": 1,
+        "review_tx_latency": {
+          "count": 20000,
+          "min_ms": 22.029,
+          "p50_ms": 41.13,
+          "p95_ms": 85.483,
+          "p99_ms": 117.288,
+          "max_ms": 189.65
+        },
+        "publish_latency": {
+          "count": 20,
+          "min_ms": 11.008,
+          "p50_ms": 12.847,
+          "p95_ms": 14.293,
+          "p99_ms": 17.779,
+          "max_ms": 17.779
+        },
+        "media_upload_cases": [
+          {
+            "case": "valid_2s_mp4",
+            "status_counts": {
+              "200": 1
+            },
+            "media_process_p95_ms": 80.669
+          },
+          {
+            "case": "invalid_format",
+            "status_counts": {
+              "415": 1
+            },
+            "media_process_p95_ms": 2.363
+          },
+          {
+            "case": "corrupt_mp4",
+            "status_counts": {
+              "415": 1
+            },
+            "media_process_p95_ms": 73.654
+          },
+          {
+            "case": "10_concurrent_uploads",
+            "status_counts": {
+              "200": 1,
+              "429": 9
+            },
+            "media_process_p95_ms": 108.567
+          }
+        ],
+        "passed": true
+      },
+      "community": {
+        "namespace": "rb20261202T204828bda977",
+        "checked_comments": 10000,
+        "checked_videos": 500,
+        "missing_comment_rows": 0,
+        "missing_video_rows": 0,
+        "comment_like_mismatches": 0,
+        "content_like_mismatches": 0,
+        "reply_relation_mismatches": 0,
+        "duplicate_request_groups": 0,
+        "http_idempotency": {
+          "comment_rounds": 5,
+          "comment_concurrent_per_request": 100,
+          "comment_passed_rounds": 5,
+          "comment_idempotency_rate": 1,
+          "mismatch_content_rejected": 5,
+          "like_concurrent_requests": 100,
+          "like_relation_rows": 0,
+          "like_count_delta": 0,
+          "chaos_requests": 400,
+          "chaos_checked_comments": 20,
+          "chaos_inconsistent_rows": 0,
+          "chaos_inconsistency_rate": 0
+        },
+        "read_write_latency": {
+          "comment_like_unlike": {
+            "name": "comment_like_unlike",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 260.441,
+            "requests_per_second": 1919.817803454206,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 9.7,
+              "p50_ms": 41.655,
+              "p95_ms": 73.496,
+              "p99_ms": 83.355,
+              "max_ms": 102.18
+            }
+          },
+          "create_comment": {
+            "name": "create_comment",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 698.318,
+            "requests_per_second": 716.0053361185521,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 20.862,
+              "p50_ms": 121.636,
+              "p95_ms": 175.111,
+              "p99_ms": 184.093,
+              "max_ms": 195.958
+            }
+          },
+          "favorite_unfavorite": {
+            "name": "favorite_unfavorite",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 735.616,
+            "requests_per_second": 679.7016477349094,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 16.801,
+              "p50_ms": 115.512,
+              "p95_ms": 338.764,
+              "p99_ms": 447.496,
+              "max_ms": 488.682
+            }
+          },
+          "reply_list": {
+            "name": "reply_list",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 174.99,
+            "requests_per_second": 2857.303682521559,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 0.578,
+              "p50_ms": 20.973,
+              "p95_ms": 90.81,
+              "p99_ms": 98.729,
+              "max_ms": 111.418
+            }
+          },
+          "root_comment_list": {
+            "name": "root_comment_list",
+            "requests": 500,
+            "concurrency": 100,
+            "duration_ms": 215.887,
+            "requests_per_second": 2316.0236183085985,
+            "status_counts": {
+              "200": 500,
+              "429": 0,
+              "503": 0
+            },
+            "timeouts": 0,
+            "network_errors": 0,
+            "error_count": 0,
+            "error_rate": 0,
+            "latency": {
+              "count": 500,
+              "min_ms": 0.4,
+              "p50_ms": 35.69,
+              "p95_ms": 71.037,
+              "p99_ms": 75.367,
+              "max_ms": 76.15
+            }
+          }
+        },
+        "duration_ms": 5720.456,
+        "passed": false
+      },
+      "error": "community: community verification failed"
+    }
+  ],
+  "passed": false
+}
