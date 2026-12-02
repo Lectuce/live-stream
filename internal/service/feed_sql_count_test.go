@@ -120,7 +120,11 @@ func setupSQLCountStorage(t *testing.T, hook *feedCountRedisHook) (sqlmock.Sqlmo
 	}
 
 	sqlCount := 0
-	countSQL := func(*gorm.DB) { sqlCount++ }
+	countSQL := func(tx *gorm.DB) {
+		if !tx.DryRun {
+			sqlCount++
+		}
+	}
 	_ = g.Callback().Query().Before("gorm:query").Register("test:count_query", countSQL)
 	_ = g.Callback().Raw().Before("gorm:raw").Register("test:count_raw", countSQL)
 	_ = g.Callback().Row().Before("gorm:row").Register("test:count_row", countSQL)

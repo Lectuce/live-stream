@@ -73,7 +73,7 @@ func runFeed(args []string) (any, error) {
 	dynamic := fs.Bool("dynamic", false, "mutate room/video availability and hot ranking while paging")
 	loadRequests := fs.Int("load-requests", 0, "concurrent requests per feed page latency split (0 skips concurrent load)")
 	concurrency := fs.Int("concurrency", 100, "concurrency for feed first_page vs next_page P95")
-	timeout := fs.Duration("timeout", 10*time.Second, "HTTP timeout")
+	timeout := fs.Duration("timeout", 30*time.Second, "HTTP timeout")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}

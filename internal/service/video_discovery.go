@@ -210,9 +210,10 @@ func GetVideoDiscovery(ctx context.Context, mode, category, raw string, limit in
 		if snapshot.Mode != mode || snapshot.Category != category || c.Offset > len(snapshot.IDs) {
 			return nil, ErrInvalidFeedCursor
 		}
-		// One batch fetch for all remaining <=500 candidates; advance past scanned
-		// tombstones, never skip the unconsumed part of a fetched batch.
-		cards, e := repo.VideoCards(ctx, snapshot.IDs[c.Offset:], category)
+		// Fetch a bounded window first (min 60) to avoid fetching 480+ rows on every page;
+		// only fall back to the remaining tail if heavy tombstones prevent filling limit.
+		batchEnd := min(len(snapshot.IDs), c.Offset+max(limit*3, 60))
+		cards, e := repo.VideoCards(ctx, snapshot.IDs[c.Offset:batchEnd], category)
 		if e != nil {
 			return nil, e
 		}
@@ -220,16 +221,32 @@ func GetVideoDiscovery(ctx context.Context, mode, category, raw string, limit in
 		for _, v := range cards {
 			byID[v.VideoID] = v
 		}
-		for c.Offset < len(snapshot.IDs) && len(page.Items) < limit {
-			id := snapshot.IDs[c.Offset]
-			c.Offset++
-			if v, ok := byID[id]; ok {
-				page.Items = append(page.Items, v)
+		consumeWindow := func(end int) {
+			for c.Offset < end && len(page.Items) < limit {
+				id := snapshot.IDs[c.Offset]
+				c.Offset++
+				if v, ok := byID[id]; ok {
+					page.Items = append(page.Items, v)
+				}
 			}
+		}
+		consumeWindow(batchEnd)
+		if len(page.Items) < limit && batchEnd < len(snapshot.IDs) {
+			tailCards, tailErr := repo.VideoCards(ctx, snapshot.IDs[batchEnd:], category)
+			if tailErr != nil {
+				return nil, tailErr
+			}
+			for _, v := range tailCards {
+				byID[v.VideoID] = v
+			}
+			consumeWindow(len(snapshot.IDs))
 		}
 		// Skip a hidden tail so has_more=false is accurate for this read.
 		for c.Offset < len(snapshot.IDs) {
 			if _, ok := byID[snapshot.IDs[c.Offset]]; ok {
+				break
+			}
+			if c.Offset >= batchEnd {
 				break
 			}
 			c.Offset++

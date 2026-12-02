@@ -318,7 +318,7 @@ func runSeed(args []string) (any, error) {
 
 	followRows := make([]model.UserFollow, 0, *followsN)
 	if *followsN > 0 && len(regularUsers) > 1 {
-		primaryCap := min(*followsN, min(len(regularUsers)-1, 2000))
+		primaryCap := min(*followsN, min(len(regularUsers)-1, 300))
 		for i := 1; i <= primaryCap && len(followRows) < *followsN; i++ {
 			followRows = append(followRows, model.UserFollow{FollowerID: regularUsers[0].UserID, FolloweeID: regularUsers[i].UserID, CreatedAt: now})
 		}
