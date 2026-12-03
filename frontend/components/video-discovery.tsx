@@ -261,11 +261,6 @@ function DiscoveryGrid({
           </button>
         </div>
       )}
-      {loading && (
-        <output className="block py-10 text-center text-sm text-white/45">
-          正在寻找精彩内容…
-        </output>
-      )}
       {!loading && !error && !items.length && (
         <div className="creator-panel mt-8 p-12 text-center">
           <Film className="mx-auto mb-4 size-10 text-white/20" />
