@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { ArrowLeft } from 'lucide-react';
 import { AppHeader } from '@/components/app-header';
 import { AuthorCard } from '@/components/author-card';
 import { ContentActions } from '@/components/content-actions';
@@ -22,7 +23,8 @@ export function VideoDetail({ videoId }: { videoId: string }) {
   useEffect(() => {
     const controller = new AbortController();
 
-    void api.videoDetail(apiBase, videoId, controller.signal)
+    void api
+      .videoDetail(apiBase, videoId, controller.signal)
       .then(({ data }) => {
         if (!controller.signal.aborted) {
           setResult({ id: videoId, video: data });
@@ -44,34 +46,46 @@ export function VideoDetail({ videoId }: { videoId: string }) {
   const video = current?.video;
 
   return (
-    <>
+    <div className="min-h-screen bg-[#080a0f]">
       <AppHeader />
-      <main className="mx-auto max-w-5xl p-6">
-        <Link href="/video" className="text-sm text-white/60">
-          返回视频列表
-        </Link>
+      <main className="mx-auto max-w-[1440px] px-4 pb-12 pt-5 sm:px-6 lg:px-8">
+        <div className="mb-3">
+          <Link
+            href="/video"
+            className="inline-flex items-center gap-1.5 text-xs text-white/45 transition hover:text-white"
+          >
+            <ArrowLeft className="size-3.5" />
+            返回视频广场
+          </Link>
+        </div>
 
-        {!current && <p className="mt-6">正在加载视频…</p>}
+        {!current && <div className="min-h-96" />}
 
         {current?.error && (
-          <p className="mt-6 text-red-400">{current.error}</p>
+          <p role="alert" className="mt-6 text-red-400">
+            {current.error}
+          </p>
         )}
 
         {video && (
-          <>
-            <h1 className="mt-6 text-2xl font-bold">{video.title}</h1>
-            <AuthorCard userId={video.owner_id} />
-
-            <VideoPlayer key={`${apiBase}:${user?.user_id}:${video.video_id}`} video={video} />
-
-            <p className="mt-6 whitespace-pre-wrap text-white/70">
-              {video.description}
-            </p>
-            <ContentActions kind="video" id={video.video_id} />
-            <ContentComments targetType="video" targetID={video.video_id} />
-          </>
+          <VideoPlayer
+            key={`${apiBase}:${user?.user_id}:${video.video_id}`}
+            video={video}
+            sidebarTop={<AuthorCard userId={video.owner_id} className="mt-0" />}
+            belowPlayer={
+              <>
+                <ContentActions kind="video" id={video.video_id} />
+                <div className="mt-4 rounded-xl border border-white/8 bg-[#0f1219] p-4">
+                  <p className="whitespace-pre-wrap break-words text-sm leading-6 text-white/75">
+                    {video.description || '作者还没有填写简介'}
+                  </p>
+                </div>
+                <ContentComments targetType="video" targetID={video.video_id} />
+              </>
+            }
+          />
         )}
       </main>
-    </>
+    </div>
   );
 }

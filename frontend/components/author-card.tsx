@@ -8,12 +8,12 @@ import { FollowButton } from '@/components/follow-button';
 import { api } from '@/lib/api';
 import type { PublicUser } from '@/lib/types';
 
-export function AuthorCard({ userId }: { userId: string }) {
+export function AuthorCard({ userId, className = 'mt-4' }: { userId: string; className?: string }) {
   const { apiBase } = useAuth();
-  return <AuthorContent key={`${apiBase}:${userId}`} base={apiBase} userId={userId} />;
+  return <AuthorContent key={`${apiBase}:${userId}`} base={apiBase} userId={userId} className={className} />;
 }
 
-function AuthorContent({ base, userId }: { base: string; userId: string }) {
+function AuthorContent({ base, userId, className }: { base: string; userId: string; className: string }) {
   const [author, setAuthor] = useState<PublicUser | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -22,7 +22,7 @@ function AuthorContent({ base, userId }: { base: string; userId: string }) {
     }).catch(() => { /* The author page remains accessible if this optional card fails. */ });
     return () => controller.abort();
   }, [base, userId]);
-  return <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/8 bg-white/[0.03] p-4">
+  return <div className={`${className} flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/8 bg-[#0f1219] p-4`}>
     <Link href={`/space/${userId}`} className="flex min-w-0 items-center gap-3">
       <Avatar><AvatarImage src={author?.avatar_url || undefined} /><AvatarFallback>{author?.user_name.slice(0, 1) || 'UP'}</AvatarFallback></Avatar>
       <div className="min-w-0"><p className="truncate font-semibold hover:text-[#ff6b5e]">{author?.user_name || `作者 #${userId}`}</p>
