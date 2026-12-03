@@ -145,7 +145,7 @@ func runVideoAIReviewSweeper(ctx context.Context, cfg model.AIReviewConfig) {
 
 func runAIReviewWorker(ctx context.Context, videoReviewer aireview.VideoReviewer, postReviewer aireview.PostReviewer, commentReviewer aireview.CommentReviewer, cfg model.AIReviewConfig, pollInterval time.Duration) {
 	deps := defaultAIReviewDeps()
-	phase2Deps := defaultAIPhase2Deps()
+	communityDeps := defaultAICommunityReviewDeps()
 	for ctx.Err() == nil {
 		job, err := repo.ClaimAIReviewJob(ctx)
 		if err != nil {
@@ -163,9 +163,9 @@ func runAIReviewWorker(ctx context.Context, videoReviewer aireview.VideoReviewer
 		)
 		switch job.TargetType {
 		case "post":
-			nextStatus, lastErr, retryAfter = processPostReviewJobWithDeps(ctx, job, postReviewer, cfg, phase2Deps)
+			nextStatus, lastErr, retryAfter = processPostReviewJobWithDeps(ctx, job, postReviewer, cfg, communityDeps)
 		case "comment":
-			nextStatus, lastErr, retryAfter = processCommentReviewJobWithDeps(ctx, job, commentReviewer, cfg, phase2Deps)
+			nextStatus, lastErr, retryAfter = processCommentReviewJobWithDeps(ctx, job, commentReviewer, cfg, communityDeps)
 		default:
 			nextStatus, lastErr, retryAfter = processVideoReviewJobWithDeps(ctx, job, videoReviewer, cfg, deps)
 		}

@@ -8,31 +8,31 @@ import (
 	"live-stream/internal/model"
 )
 
-type stubPhase2Reviewer struct {
+type stubCommunityReviewer struct {
 	postCalled    bool
 	commentCalled bool
 	result        aireview.ReviewResult
 	err           error
 }
 
-func (s *stubPhase2Reviewer) ReviewPost(_ context.Context, _ aireview.PostReviewInput) (aireview.ReviewResult, error) {
+func (s *stubCommunityReviewer) ReviewPost(_ context.Context, _ aireview.PostReviewInput) (aireview.ReviewResult, error) {
 	s.postCalled = true
 	return s.result, s.err
 }
 
-func (s *stubPhase2Reviewer) ReviewComment(_ context.Context, _ aireview.CommentReviewInput) (aireview.ReviewResult, error) {
+func (s *stubCommunityReviewer) ReviewComment(_ context.Context, _ aireview.CommentReviewInput) (aireview.ReviewResult, error) {
 	s.commentCalled = true
 	return s.result, s.err
 }
 
-func TestPhase2PostAndCommentReview(t *testing.T) {
+func TestCommunityPostAndCommentReview(t *testing.T) {
 	ctx := context.Background()
 	cfg := defaultTestReviewConfig()
 
 	t.Run("post violation triggers takedown", func(t *testing.T) {
-		reviewer := &stubPhase2Reviewer{result: aireview.ReviewResult{Decision: "rejected", RiskLevel: "high", Confidence: 0.94, Reason: "违规广告图片"}}
+		reviewer := &stubCommunityReviewer{result: aireview.ReviewResult{Decision: "rejected", RiskLevel: "high", Confidence: 0.94, Reason: "违规广告图片"}}
 		var hiddenPost bool
-		deps := aiPhase2Deps{
+		deps := aiCommunityReviewDeps{
 			loadPost: func(context.Context, uint64) (*model.Post, []model.PostImage, error) {
 				return &model.Post{PostID: 15, OwnerID: 3, Content: "看图加群", Status: "published", Version: 2},
 					[]model.PostImage{{ID: "img1", Filename: "a.jpg"}}, nil
@@ -48,9 +48,9 @@ func TestPhase2PostAndCommentReview(t *testing.T) {
 	})
 
 	t.Run("post uncertain creates inspection report", func(t *testing.T) {
-		reviewer := &stubPhase2Reviewer{result: aireview.ReviewResult{Decision: "uncertain", RiskLevel: "medium", Confidence: 0.62, Reason: "画面疑点"}}
+		reviewer := &stubCommunityReviewer{result: aireview.ReviewResult{Decision: "uncertain", RiskLevel: "medium", Confidence: 0.62, Reason: "画面疑点"}}
 		var reportCreated bool
-		deps := aiPhase2Deps{
+		deps := aiCommunityReviewDeps{
 			loadPost: func(context.Context, uint64) (*model.Post, []model.PostImage, error) {
 				return &model.Post{PostID: 16, OwnerID: 3, Content: "普通动态", Status: "published", Version: 1}, nil, nil
 			},
@@ -64,9 +64,9 @@ func TestPhase2PostAndCommentReview(t *testing.T) {
 	})
 
 	t.Run("pending comment low risk auto-approves", func(t *testing.T) {
-		reviewer := &stubPhase2Reviewer{result: aireview.ReviewResult{Decision: "approved", RiskLevel: "low", Confidence: 0.96, Reason: "正常评论"}}
+		reviewer := &stubCommunityReviewer{result: aireview.ReviewResult{Decision: "approved", RiskLevel: "low", Confidence: 0.96, Reason: "正常评论"}}
 		var decision string
-		deps := aiPhase2Deps{
+		deps := aiCommunityReviewDeps{
 			loadComment: func(context.Context, uint64) (*model.Comment, error) {
 				return &model.Comment{ID: 44, TargetType: "video", TargetID: 9, Content: "很有帮助", AuditStatus: "pending", Version: 1}, nil
 			},
@@ -83,9 +83,9 @@ func TestPhase2PostAndCommentReview(t *testing.T) {
 	})
 
 	t.Run("pending comment uncertain escalates to human", func(t *testing.T) {
-		reviewer := &stubPhase2Reviewer{result: aireview.ReviewResult{Decision: "uncertain", RiskLevel: "medium", Confidence: 0.55, Reason: "谐音疑似引战"}}
+		reviewer := &stubCommunityReviewer{result: aireview.ReviewResult{Decision: "uncertain", RiskLevel: "medium", Confidence: 0.55, Reason: "谐音疑似引战"}}
 		var escalated bool
-		deps := aiPhase2Deps{
+		deps := aiCommunityReviewDeps{
 			loadComment: func(context.Context, uint64) (*model.Comment, error) {
 				return &model.Comment{ID: 45, TargetType: "post", TargetID: 8, Content: "疑似争议内容", AuditStatus: "pending", Version: 1}, nil
 			},
@@ -99,10 +99,10 @@ func TestPhase2PostAndCommentReview(t *testing.T) {
 	})
 
 	t.Run("reported approved comment rule hit hides and resolves report", func(t *testing.T) {
-		reviewer := &stubPhase2Reviewer{}
+		reviewer := &stubCommunityReviewer{}
 		var decision string
 		var resolved bool
-		deps := aiPhase2Deps{
+		deps := aiCommunityReviewDeps{
 			loadComment: func(context.Context, uint64) (*model.Comment, error) {
 				return &model.Comment{ID: 46, TargetType: "video", TargetID: 9, Content: "最新赌博网站入口", AuditStatus: "approved", Version: 2}, nil
 			},

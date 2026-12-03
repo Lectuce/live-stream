@@ -15,7 +15,7 @@ import (
 	"live-stream/internal/repo"
 )
 
-type aiPhase2Deps struct {
+type aiCommunityReviewDeps struct {
 	loadPost             func(ctx context.Context, postID uint64) (*model.Post, []model.PostImage, error)
 	hidePost             func(ctx context.Context, postID, version uint64, reason string) error
 	loadComment          func(ctx context.Context, commentID uint64) (*model.Comment, error)
@@ -36,8 +36,8 @@ func PostImageStorageDir() string {
 	return filepath.Join("storage", "post-images")
 }
 
-func defaultAIPhase2Deps() aiPhase2Deps {
-	return aiPhase2Deps{
+func defaultAICommunityReviewDeps() aiCommunityReviewDeps {
+	return aiCommunityReviewDeps{
 		loadPost: repo.FindPostForAIReview,
 		hidePost: repo.ApplyPostAITakedownTransaction,
 		loadComment: repo.FindCommentForAIReview,
@@ -97,7 +97,7 @@ func EnqueueReportTargetAIReview(ctx context.Context, targetType string, targetI
 	}
 }
 
-func processPostReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob, reviewer aireview.PostReviewer, cfg model.AIReviewConfig, deps aiPhase2Deps) (string, string, time.Duration) {
+func processPostReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob, reviewer aireview.PostReviewer, cfg model.AIReviewConfig, deps aiCommunityReviewDeps) (string, string, time.Duration) {
 	if job == nil || job.TargetType != "post" {
 		return "stale", "", 0
 	}
@@ -110,7 +110,7 @@ func processPostReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob, r
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "stale", "", 0
 		}
-		return phase2RetryOrFail(job, cfg, err)
+		return communityRetryOrFail(job, cfg, err)
 	}
 	if post.DeletedAt.Valid || post.Version != job.ContentVersion || post.Status != "published" {
 		return "stale", "", 0
@@ -121,7 +121,7 @@ func processPostReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob, r
 			if errors.Is(err, repo.ErrPostConflict) || errors.Is(err, gorm.ErrRecordNotFound) {
 				return "stale", "", 0
 			}
-			return phase2RetryOrFail(job, cfg, err)
+			return communityRetryOrFail(job, cfg, err)
 		}
 		return "done", "", 0
 	}
@@ -156,7 +156,7 @@ func processPostReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob, r
 		ReportReason:  reportReason,
 	})
 	if err != nil {
-		return phase2RetryOrFail(job, cfg, err)
+		return communityRetryOrFail(job, cfg, err)
 	}
 
 	passThreshold := cfg.PassConfidence
@@ -178,7 +178,7 @@ func processPostReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob, r
 			if errors.Is(err, repo.ErrPostConflict) || errors.Is(err, gorm.ErrRecordNotFound) {
 				return "stale", "", 0
 			}
-			return phase2RetryOrFail(job, cfg, err)
+			return communityRetryOrFail(job, cfg, err)
 		}
 		return "done", "", 0
 	}
@@ -198,7 +198,7 @@ func processPostReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob, r
 	return "done", "", 0
 }
 
-func processCommentReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob, reviewer aireview.CommentReviewer, cfg model.AIReviewConfig, deps aiPhase2Deps) (string, string, time.Duration) {
+func processCommentReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob, reviewer aireview.CommentReviewer, cfg model.AIReviewConfig, deps aiCommunityReviewDeps) (string, string, time.Duration) {
 	if job == nil || job.TargetType != "comment" {
 		return "stale", "", 0
 	}
@@ -211,7 +211,7 @@ func processCommentReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "stale", "", 0
 		}
-		return phase2RetryOrFail(job, cfg, err)
+		return communityRetryOrFail(job, cfg, err)
 	}
 	if c.DeletedAt != nil || c.Version != job.ContentVersion {
 		return "stale", "", 0
@@ -235,7 +235,7 @@ func processCommentReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob
 			if isCommentConflictErr(err) {
 				return "stale", "", 0
 			}
-			return phase2RetryOrFail(job, cfg, err)
+			return communityRetryOrFail(job, cfg, err)
 		}
 		if isLiveFlow && deps.resolveReports != nil {
 			_ = deps.resolveReports(ctx, "comment", c.ID, truncateRunes(reason, 1000))
@@ -270,7 +270,7 @@ func processCommentReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob
 	if err != nil {
 		maxAttempts := max(1, cfg.MaxRetries+1)
 		if job.Attempts < maxAttempts {
-			return phase2RetryOrFail(job, cfg, err)
+			return communityRetryOrFail(job, cfg, err)
 		}
 		if !isLiveFlow && deps.escalateComment != nil {
 			_ = deps.escalateComment(ctx, c.ID, c.Version, "AI 审核服务暂不可用，已转交人工审核")
@@ -302,7 +302,7 @@ func processCommentReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob
 				if isCommentConflictErr(err) {
 					return "stale", "", 0
 				}
-				return phase2RetryOrFail(job, cfg, err)
+				return communityRetryOrFail(job, cfg, err)
 			}
 			if deps.resolveReports != nil {
 				_ = deps.resolveReports(ctx, "comment", c.ID, reason)
@@ -334,7 +334,7 @@ func processCommentReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob
 			if isCommentConflictErr(err) {
 				return "stale", "", 0
 			}
-			return phase2RetryOrFail(job, cfg, err)
+			return communityRetryOrFail(job, cfg, err)
 		}
 		return "done", "", 0
 	case res.Decision == "rejected" && res.Confidence >= rejectThreshold:
@@ -347,7 +347,7 @@ func processCommentReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob
 			if isCommentConflictErr(err) {
 				return "stale", "", 0
 			}
-			return phase2RetryOrFail(job, cfg, err)
+			return communityRetryOrFail(job, cfg, err)
 		}
 		return "done", "", 0
 	default:
@@ -359,7 +359,7 @@ func processCommentReviewJobWithDeps(ctx context.Context, job *model.AIReviewJob
 	}
 }
 
-func phase2RetryOrFail(job *model.AIReviewJob, cfg model.AIReviewConfig, cause error) (string, string, time.Duration) {
+func communityRetryOrFail(job *model.AIReviewJob, cfg model.AIReviewConfig, cause error) (string, string, time.Duration) {
 	maxAttempts := max(1, cfg.MaxRetries+1)
 	if job.Attempts < maxAttempts {
 		delay := time.Duration(1<<min(max(job.Attempts, 1), 5)) * 2 * time.Second
