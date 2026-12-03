@@ -66,9 +66,11 @@
 }
 
 @keyframes live-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
-@keyframes danmaku-fly { from { transform: translateX(105%); } to { transform: translateX(calc(-100vw - 100%)); } }
+@keyframes danmaku-fly { from { transform: translate3d(105%, 0, 0); } to { transform: translate3d(calc(-100cqw - 100%), 0, 0); } }
 .live-dot { animation: live-pulse 1.45s ease-in-out infinite; }
-.danmaku-fly { animation: danmaku-fly var(--fly-duration, 10s) linear forwards; }
+.danmaku-fly { animation: danmaku-fly var(--fly-duration, 10s) linear forwards; will-change: transform; }
+.danmaku-stage { container-type: inline-size; }
+.video-danmaku-item { opacity: 0; will-change: transform, opacity; }
 .glass { background: rgb(12 15 21 / 78%); backdrop-filter: blur(18px); }
 
 @layer components {

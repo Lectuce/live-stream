@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { AuthDialog } from '@/components/auth-dialog';
 import { ReportButton } from '@/components/report-button';
@@ -49,18 +49,37 @@ export function VideoPlayer({ video }: { video: Video }) {
     } | null>(null);
   const window = Math.floor(time / 30000);
   const path = `/api/v1/videos/${video.video_id}/danmakus`;
-  const [height, setHeight] = useState(0);
+  const [boxSize, setBoxSize] = useState({ width: 0, height: 0 });
+  const spanRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
+  const spanWidths = useRef<Map<string, number>>(new Map());
+  const widthRef = useRef(0);
+  const opacityRef = useRef(opacity);
+
+  useEffect(() => {
+    opacityRef.current = opacity;
+  }, [opacity]);
+
   useEffect(() => {
     const node = frame.current;
     if (!node) return;
-    const observer = new ResizeObserver(() => setHeight(node.clientHeight));
+    const updateSize = () => {
+      widthRef.current = node.clientWidth;
+      setBoxSize({ width: node.clientWidth, height: node.clientHeight });
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (media.current) setTime(Math.floor(media.current.currentTime * 1000));
-    }, 50);
+    const syncTimeBucket = () => {
+      if (media.current) {
+        const nextMs = Math.floor(media.current.currentTime * 1000);
+        setTime((prev) => (Math.abs(nextMs - prev) >= 150 ? nextMs : prev));
+      }
+    };
+    const timer = setInterval(syncTimeBucket, 200);
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
@@ -118,7 +137,7 @@ export function VideoPlayer({ video }: { video: Video }) {
   const items = enabled && data.window === window ? data.items : [];
   const fitLanes = Math.max(
     1,
-    Math.min(lanes, Math.floor((height - 70) / (size + 8))),
+    Math.min(lanes, Math.floor((boxSize.height - 70) / (size + 8))),
   );
   const scheduled = useMemo(
     () =>
@@ -135,11 +154,88 @@ export function VideoPlayer({ video }: { video: Video }) {
         : [],
     [enabled, data, window, fitLanes, words, users],
   );
-  const visible = scheduled
-    .filter(
-      ({ item }) => time >= item.position_ms && time < item.position_ms + 8000,
-    )
-    .map((row) => ({ ...row, progress: (time - row.item.position_ms) / 8000 }));
+  const activeCandidates = useMemo(
+    () =>
+      scheduled.filter(
+        ({ item }) =>
+          time + 600 >= item.position_ms && time - 8400 <= item.position_ms,
+      ),
+    [scheduled, time],
+  );
+  const candidateMapRef = useRef<Map<string, VideoDanmaku>>(new Map());
+  const syncDanmakus = useCallback(() => {
+    const videoEl = media.current;
+    const stageWidth = widthRef.current || frame.current?.clientWidth || 0;
+    if (!videoEl || stageWidth <= 0) return;
+    const nowMs = videoEl.currentTime * 1000;
+    for (const [id, el] of spanRefs.current.entries()) {
+      const item = candidateMapRef.current.get(id);
+      if (!item) continue;
+      const elapsed = nowMs - item.position_ms;
+      if (elapsed < 0 || elapsed >= 8000) {
+        el.style.opacity = '0';
+        continue;
+      }
+      let w = spanWidths.current.get(id);
+      if (!w) {
+        w = el.offsetWidth || 160;
+        spanWidths.current.set(id, w);
+      }
+      const progress = elapsed / 8000;
+      const x = stageWidth - progress * (stageWidth + w);
+      el.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+      el.style.opacity = String(opacityRef.current);
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const nextMap = new Map<string, VideoDanmaku>();
+    for (const row of activeCandidates) {
+      nextMap.set(row.item.danmaku_id, row.item);
+    }
+    candidateMapRef.current = nextMap;
+    for (const id of spanWidths.current.keys()) {
+      if (!nextMap.has(id)) spanWidths.current.delete(id);
+    }
+    syncDanmakus();
+  }, [activeCandidates, boxSize.width, size, opacity, syncDanmakus]);
+
+  useEffect(() => {
+    const videoEl = media.current;
+    if (!videoEl || !enabled) return;
+    let rafId = 0;
+    const tick = () => {
+      syncDanmakus();
+      if (!videoEl.paused && !videoEl.ended) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        rafId = 0;
+      }
+    };
+    const startLoop = () => {
+      if (!rafId && !videoEl.paused && !videoEl.ended) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    const syncOnce = () => syncDanmakus();
+    syncOnce();
+    startLoop();
+    videoEl.addEventListener('play', startLoop);
+    videoEl.addEventListener('playing', startLoop);
+    videoEl.addEventListener('pause', syncOnce);
+    videoEl.addEventListener('seeking', syncOnce);
+    videoEl.addEventListener('seeked', syncOnce);
+    videoEl.addEventListener('loadedmetadata', syncOnce);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      videoEl.removeEventListener('play', startLoop);
+      videoEl.removeEventListener('playing', startLoop);
+      videoEl.removeEventListener('pause', syncOnce);
+      videoEl.removeEventListener('seeking', syncOnce);
+      videoEl.removeEventListener('seeked', syncOnce);
+      videoEl.removeEventListener('loadedmetadata', syncOnce);
+    };
+  }, [enabled, syncDanmakus]);
   async function send() {
     if (!user) {
       setLogin(true);
@@ -239,17 +335,23 @@ export function VideoPlayer({ video }: { video: Video }) {
           className="pointer-events-none absolute inset-x-0 top-0 bottom-14 overflow-hidden"
           aria-hidden="true"
         >
-          {visible.map(({ item, lane, progress }) => (
+          {activeCandidates.map(({ item, lane }) => (
             <span
               key={item.danmaku_id}
-              className="absolute max-w-[65%] truncate whitespace-nowrap font-semibold"
+              ref={(el) => {
+                if (el) {
+                  spanRefs.current.set(item.danmaku_id, el);
+                } else {
+                  spanRefs.current.delete(item.danmaku_id);
+                  spanWidths.current.delete(item.danmaku_id);
+                }
+              }}
+              className="video-danmaku-item absolute max-w-[65%] truncate whitespace-nowrap font-semibold"
               style={{
                 top: `${8 + lane * (size + 8)}px`,
-                left: `${(1 - progress) * 100}%`,
-                transform: `translateX(-${progress * 100}%)`,
+                left: 0,
                 fontSize: size,
                 color: item.color,
-                opacity,
                 textShadow: '1px 1px 2px #000,-1px -1px 2px #000',
               }}
             >

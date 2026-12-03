@@ -29,6 +29,8 @@ const stateLabels = { connecting: '连接中', open: '已连接', recovering: '�
 
 type OverlayItem = {
   message: DanmakuMessage;
+  lane: number;
+  durationSec: number;
   expiresAt: number;
 };
 
@@ -51,6 +53,7 @@ export function LiveRoom({ roomId }: { roomId: number }) {
   const historyEndRef = useRef<HTMLDivElement>(null);
   const oldestHistoryIDRef = useRef(0);
   const seenOverlayIDsRef = useRef<Set<string>>(new Set());
+  const nextOverlayLaneRef = useRef(0);
   const { messages, connection, onlineCount, likeCount, deliveryMode, roomStatus, error, send, likeSendState } = useLiveRoom(apiBase, roomId, room?.status === 1, room?.like_count || 0);
 
   const loadRoom = useCallback(async () => {
@@ -114,7 +117,14 @@ export function LiveRoom({ roomId }: { roomId: number }) {
       const key = msg.message_id || `${msg.room_seq || 0}-${msg.id || 0}`;
       if (seenOverlayIDsRef.current.has(key)) continue;
       seenOverlayIDsRef.current.add(key);
-      fresh.push({ message: msg, expiresAt: now + OVERLAY_TTL_MS });
+      const slot = nextOverlayLaneRef.current++;
+      const durationSec = 8 + (slot % 5);
+      fresh.push({
+        message: msg,
+        lane: slot % 7,
+        durationSec,
+        expiresAt: now + Math.max(OVERLAY_TTL_MS, durationSec * 1000 + 300),
+      });
     }
     if (seenOverlayIDsRef.current.size > 1500) {
       seenOverlayIDsRef.current = new Set(messages.map((m) => m.message_id || `${m.room_seq || 0}-${m.id || 0}`));
@@ -200,7 +210,7 @@ export function LiveRoom({ roomId }: { roomId: number }) {
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
           <section className="min-w-0">
             <div className="relative aspect-video overflow-hidden rounded-xl border border-white/9 bg-black shadow-[0_30px_80px_rgb(0_0_0/35%)]">
-              {room.status === 1 ? <>{room.play_url && !room.play_url.includes('live.example.com') ? <LivePlayer key={room.play_url} src={room.play_url} /> : <div className="absolute inset-0 grid place-items-center bg-[#090b10]"><div className="text-center"><div className="mx-auto grid size-20 place-items-center rounded-full border border-white/8 bg-white/[.025]"><Radio className="size-8 text-[#ff6255]" /></div><p className="mt-5 font-semibold">主播暂未推流</p></div></div>}<div className="pointer-events-none absolute inset-0 overflow-hidden" aria-label="弹幕层">{overlayItems.map(({ message }, index) => <div key={message.message_id || `${message.room_seq}-${message.id}`} className="danmaku-fly absolute right-0 max-w-[70%] whitespace-nowrap rounded-full bg-black/45 px-3 py-1.5 text-sm font-medium text-white shadow backdrop-blur-sm" style={{ top: `${8 + (index % 7) * 11}%`, animationDuration: `${8 + (index % 5)}s` }}>{message.content}</div>)}</div></> : <div className="absolute inset-0 grid place-items-center"><div className="text-center"><CircleStop className="mx-auto size-10 text-white/20" /><h2 className="mt-4 text-xl font-bold">直播已结束</h2></div></div>}
+              {room.status === 1 ? <>{room.play_url && !room.play_url.includes('live.example.com') ? <LivePlayer key={room.play_url} src={room.play_url} /> : <div className="absolute inset-0 grid place-items-center bg-[#090b10]"><div className="text-center"><div className="mx-auto grid size-20 place-items-center rounded-full border border-white/8 bg-white/[.025]"><Radio className="size-8 text-[#ff6255]" /></div><p className="mt-5 font-semibold">主播暂未推流</p></div></div>}<div className="danmaku-stage pointer-events-none absolute inset-0 overflow-hidden" aria-label="弹幕层">{overlayItems.map(({ message, lane, durationSec }) => <div key={message.message_id || `${message.room_seq}-${message.id}`} className="danmaku-fly absolute right-0 max-w-[70%] whitespace-nowrap rounded-full bg-black/55 px-3 py-1.5 text-sm font-medium text-white shadow" style={{ top: `${8 + lane * 11}%`, animationDuration: `${durationSec}s` }}>{message.content}</div>)}</div></> : <div className="absolute inset-0 grid place-items-center"><div className="text-center"><CircleStop className="mx-auto size-10 text-white/20" /><h2 className="mt-4 text-xl font-bold">直播已结束</h2></div></div>}
               <div className="absolute left-3 top-3 flex items-center gap-2"><span className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-bold ${room.status === 1 ? 'bg-[#ff4d3d]' : 'bg-white/10'}`}><span className={`size-1.5 rounded-full bg-white ${room.status === 1 ? 'live-dot' : ''}`} />{room.status === 1 ? '直播中' : '已结束'}</span></div>
             </div>
             <div className="mt-4 flex flex-col gap-4 rounded-xl border border-white/8 bg-[#0e1117] p-5 sm:flex-row sm:items-center sm:justify-between">
