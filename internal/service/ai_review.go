@@ -67,28 +67,34 @@ func StartVideoAIReviewWorkers(ctx context.Context) {
 	if !cfg.Enabled {
 		return
 	}
-	var reviewer aireview.VideoReviewer
+	var (
+		videoReviewer   aireview.VideoReviewer
+		postReviewer    aireview.PostReviewer
+		commentReviewer aireview.CommentReviewer
+	)
 	if strings.TrimSpace(cfg.APIKey) != "" {
 		r, err := aireview.NewAnthropicReviewer(cfg)
 		if err != nil {
-			log.Printf("ai video review client disabled (escalating non-rule items to human): %v", err)
+			log.Printf("ai review client disabled (escalating non-rule items to human): %v", err)
 		} else {
-			reviewer = r
+			videoReviewer = r
+			postReviewer = r
+			commentReviewer = r
 		}
 	} else {
-		log.Printf("ai video review enabled without API key: only local text rules will auto-reject; remaining videos escalate to human review")
+		log.Printf("ai review enabled without API key: only local text rules will auto-reject; remaining items escalate to human review")
 	}
 
 	workers := max(1, cfg.Workers)
 	pollInterval := time.Duration(max(200, cfg.PollMilliseconds)) * time.Millisecond
-	log.Printf("ai video review workers started: workers=%d model=%s fallback=%s base_url=%q has_key=%t rule_ver=%s sweep_sec=%d pending_after=%ds rescan_published=%t",
-		workers, cfg.Model, cfg.FallbackModel, cfg.BaseURL, reviewer != nil, cfg.RuleVersion, cfg.SweepIntervalSeconds, cfg.PendingAfterSeconds, cfg.RescanPublishedEnabled)
+	log.Printf("ai review workers started: workers=%d model=%s fallback=%s base_url=%q has_key=%t rule_ver=%s sweep_sec=%d pending_after=%ds rescan_published=%t",
+		workers, cfg.Model, cfg.FallbackModel, cfg.BaseURL, videoReviewer != nil, cfg.RuleVersion, cfg.SweepIntervalSeconds, cfg.PendingAfterSeconds, cfg.RescanPublishedEnabled)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runVideoAIReviewWorker(ctx, reviewer, cfg, pollInterval)
+			runAIReviewWorker(ctx, videoReviewer, postReviewer, commentReviewer, cfg, pollInterval)
 		}()
 	}
 	wg.Add(1)
@@ -106,26 +112,40 @@ func runVideoAIReviewSweeper(ctx context.Context, cfg model.AIReviewConfig) {
 
 	sleepWithContext(ctx, 3*time.Second)
 	for ctx.Err() == nil {
-		pendingCount, err := repo.SweepPendingVideoAIReviews(ctx, pendingAfter, failedCooldown, 50)
-		if err != nil && ctx.Err() == nil {
+		if pendingCount, err := repo.SweepPendingVideoAIReviews(ctx, pendingAfter, failedCooldown, 50); err != nil && ctx.Err() == nil {
 			log.Printf("sweep pending video ai reviews error: %v", err)
 		} else if pendingCount > 0 {
 			log.Printf("sweep pending video ai reviews enqueued=%d", pendingCount)
 		}
+		if commentCount, err := repo.SweepPendingCommentAIReviews(ctx, pendingAfter, failedCooldown, 50); err != nil && ctx.Err() == nil {
+			log.Printf("sweep pending comment ai reviews error: %v", err)
+		} else if commentCount > 0 {
+			log.Printf("sweep pending comment ai reviews enqueued=%d", commentCount)
+		}
 		if cfg.RescanPublishedEnabled {
-			pubCount, err := repo.SweepPublishedVideoRescans(ctx, cfg.RuleVersion, 20)
-			if err != nil && ctx.Err() == nil {
+			if pubCount, err := repo.SweepPublishedVideoRescans(ctx, cfg.RuleVersion, 20); err != nil && ctx.Err() == nil {
 				log.Printf("sweep published video rescans error: %v", err)
 			} else if pubCount > 0 {
 				log.Printf("sweep published video rescans enqueued=%d rule_ver=%s", pubCount, cfg.RuleVersion)
+			}
+			if postCount, err := repo.SweepPublishedPostRescans(ctx, cfg.RuleVersion, 20); err != nil && ctx.Err() == nil {
+				log.Printf("sweep published post rescans error: %v", err)
+			} else if postCount > 0 {
+				log.Printf("sweep published post rescans enqueued=%d rule_ver=%s", postCount, cfg.RuleVersion)
+			}
+			if commentRescanCount, err := repo.SweepApprovedCommentRescans(ctx, cfg.RuleVersion, 30); err != nil && ctx.Err() == nil {
+				log.Printf("sweep approved comment rescans error: %v", err)
+			} else if commentRescanCount > 0 {
+				log.Printf("sweep approved comment rescans enqueued=%d rule_ver=%s", commentRescanCount, cfg.RuleVersion)
 			}
 		}
 		sleepWithContext(ctx, interval)
 	}
 }
 
-func runVideoAIReviewWorker(ctx context.Context, reviewer aireview.VideoReviewer, cfg model.AIReviewConfig, pollInterval time.Duration) {
+func runAIReviewWorker(ctx context.Context, videoReviewer aireview.VideoReviewer, postReviewer aireview.PostReviewer, commentReviewer aireview.CommentReviewer, cfg model.AIReviewConfig, pollInterval time.Duration) {
 	deps := defaultAIReviewDeps()
+	phase2Deps := defaultAIPhase2Deps()
 	for ctx.Err() == nil {
 		job, err := repo.ClaimAIReviewJob(ctx)
 		if err != nil {
@@ -136,13 +156,25 @@ func runVideoAIReviewWorker(ctx context.Context, reviewer aireview.VideoReviewer
 			continue
 		}
 
-		nextStatus, lastErr, retryAfter := processVideoReviewJobWithDeps(ctx, job, reviewer, cfg, deps)
+		var (
+			nextStatus string
+			lastErr    string
+			retryAfter time.Duration
+		)
+		switch job.TargetType {
+		case "post":
+			nextStatus, lastErr, retryAfter = processPostReviewJobWithDeps(ctx, job, postReviewer, cfg, phase2Deps)
+		case "comment":
+			nextStatus, lastErr, retryAfter = processCommentReviewJobWithDeps(ctx, job, commentReviewer, cfg, phase2Deps)
+		default:
+			nextStatus, lastErr, retryAfter = processVideoReviewJobWithDeps(ctx, job, videoReviewer, cfg, deps)
+		}
 		if lastErr != "" {
-			log.Printf("ai video review job id=%d video=%d ver=%d source=%s attempt=%d status=%s err=%s",
-				job.ID, job.TargetID, job.ContentVersion, job.TriggerSource, job.Attempts, nextStatus, lastErr)
+			log.Printf("ai review job id=%d type=%s target=%d ver=%d source=%s attempt=%d status=%s err=%s",
+				job.ID, job.TargetType, job.TargetID, job.ContentVersion, job.TriggerSource, job.Attempts, nextStatus, lastErr)
 		} else {
-			log.Printf("ai video review job id=%d video=%d ver=%d source=%s status=%s",
-				job.ID, job.TargetID, job.ContentVersion, job.TriggerSource, nextStatus)
+			log.Printf("ai review job id=%d type=%s target=%d ver=%d source=%s status=%s",
+				job.ID, job.TargetType, job.TargetID, job.ContentVersion, job.TriggerSource, nextStatus)
 		}
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if err := repo.FinishAIReviewJob(finishCtx, job, nextStatus, lastErr, retryAfter); err != nil {
@@ -164,14 +196,29 @@ func EnqueueReportVideoAIReview(ctx context.Context, videoID uint64) error {
 	return repo.EnqueueVideoAIReview(ctx, v.VideoID, v.ContentVersion, "report", "", 0)
 }
 
-// TriggerVideoAIRescan immediately backfills unreviewed drafts and scans published videos under the current rule version.
+// TriggerVideoAIRescan immediately backfills unreviewed drafts/comments and scans published content under the current rule version.
 func TriggerVideoAIRescan(ctx context.Context) (int64, int64, error) {
 	cfg := config.AIReviewSettings()
 	pendingCount, err := repo.SweepPendingVideoAIReviews(ctx, 0, 0, 100)
 	if err != nil {
 		return pendingCount, 0, err
 	}
+	commentPending, err := repo.SweepPendingCommentAIReviews(ctx, 0, 0, 100)
+	pendingCount += commentPending
+	if err != nil {
+		return pendingCount, 0, err
+	}
 	pubCount, err := repo.SweepPublishedVideoRescans(ctx, cfg.RuleVersion, 100)
+	if err != nil {
+		return pendingCount, pubCount, err
+	}
+	postCount, err := repo.SweepPublishedPostRescans(ctx, cfg.RuleVersion, 100)
+	pubCount += postCount
+	if err != nil {
+		return pendingCount, pubCount, err
+	}
+	commentPub, err := repo.SweepApprovedCommentRescans(ctx, cfg.RuleVersion, 100)
+	pubCount += commentPub
 	return pendingCount, pubCount, err
 }
 

@@ -28,6 +28,23 @@ type ReviewInput struct {
 	AuthorPublished int64
 }
 
+type PostReviewInput struct {
+	PostID        uint64
+	Content       string
+	Images        [][]byte
+	TriggerSource string
+	ReportReason  string
+}
+
+type CommentReviewInput struct {
+	CommentID     uint64
+	TargetType    string
+	TargetID      uint64
+	Content       string
+	TriggerSource string
+	ReportReason  string
+}
+
 type ReviewResult struct {
 	Decision   string   `json:"decision"`
 	RiskLevel  string   `json:"risk_level"`
@@ -40,6 +57,14 @@ type VideoReviewer interface {
 	ReviewVideo(ctx context.Context, input ReviewInput) (ReviewResult, error)
 }
 
+type PostReviewer interface {
+	ReviewPost(ctx context.Context, input PostReviewInput) (ReviewResult, error)
+}
+
+type CommentReviewer interface {
+	ReviewComment(ctx context.Context, input CommentReviewInput) (ReviewResult, error)
+}
+
 var moderationSystemPrompt = []anthropic.TextBlockParam{
 	{
 		Text: `你是一个严格且公正的视频社区内容安全审核员。你需要结合视频抽帧画面、标题、分类、简介及触发来源判断稿件风险等级并给出处置建议。
@@ -47,6 +72,32 @@ var moderationSystemPrompt = []anthropic.TextBlockParam{
 1. 明显违规（色情低俗、暴力血腥、赌博诈骗、违法违禁、恶意广告引流等）：decision="rejected"，risk_level="high"。
 2. 画面模糊、信息不足、疑似擦边、争议敏感题材或举报复审难以确认：decision="uncertain"，risk_level="medium"（将转交人工专审通道）。
 3. 内容正常健康、无安全风险的合规投稿：decision="approved"，risk_level="low"。
+
+你必须只输出一个合法 JSON 对象，不要包含 Markdown 代码块或任何额外说明，格式如下：
+{"decision":"approved|rejected|uncertain","risk_level":"low|medium|high","confidence":0.95,"risk_tags":[],"reason":"简明中文审核理由"}`,
+	},
+}
+
+var postModerationSystemPrompt = []anthropic.TextBlockParam{
+	{
+		Text: `你是一个严格且公正的社区图文动态审核员。你需要结合动态配图与文字内容判断是否存在安全风险并给出处置建议。
+分级审核标准：
+1. 明显违规（色情低俗、暴力血腥、赌博诈骗、违法违禁、恶意广告引流等）：decision="rejected"，risk_level="high"。
+2. 图片模糊、语境不明、疑似擦边、争议敏感题材或举报复审难以确认：decision="uncertain"，risk_level="medium"（将转交人工核查）。
+3. 内容健康正常、无安全风险：decision="approved"，risk_level="low"。
+
+你必须只输出一个合法 JSON 对象，不要包含 Markdown 代码块或任何额外说明，格式如下：
+{"decision":"approved|rejected|uncertain","risk_level":"low|medium|high","confidence":0.95,"risk_tags":[],"reason":"简明中文审核理由"}`,
+	},
+}
+
+var commentModerationSystemPrompt = []anthropic.TextBlockParam{
+	{
+		Text: `你是一个严格且公正的社区评论内容审核员。你需要判断评论正文是否存在安全与社区秩序风险。
+分级审核标准：
+1. 明显违规（涉黄低俗、暴力恐吓、赌博诈骗、违法违禁、垃圾引流广告、严重人身攻击辱骂）：decision="rejected"，risk_level="high"。
+2. 语境模糊、谐音梗疑似擦边、争议引战难以直接判定：decision="uncertain"，risk_level="medium"（将转交人工审核）。
+3. 正常讨论、夸赞、提问、吐槽等合规评论：decision="approved"，risk_level="low"。
 
 你必须只输出一个合法 JSON 对象，不要包含 Markdown 代码块或任何额外说明，格式如下：
 {"decision":"approved|rejected|uncertain","risk_level":"low|medium|high","confidence":0.95,"risk_tags":[],"reason":"简明中文审核理由"}`,
@@ -128,12 +179,62 @@ func (r *AnthropicReviewer) ReviewVideo(ctx context.Context, input ReviewInput) 
 		len(input.Frames),
 	)
 	blocks = append(blocks, anthropic.NewTextBlock(promptText))
+	return r.reviewMultimodal(ctx, moderationSystemPrompt, blocks)
+}
 
+func (r *AnthropicReviewer) ReviewPost(ctx context.Context, input PostReviewInput) (ReviewResult, error) {
+	blocks := make([]anthropic.ContentBlockParamUnion, 0, len(input.Images)+1)
+	for _, img := range input.Images {
+		encoded := base64.StdEncoding.EncodeToString(img)
+		blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", encoded))
+	}
+	trigger := strings.TrimSpace(input.TriggerSource)
+	if trigger == "" {
+		trigger = "publish"
+	}
+	reportLine := ""
+	if strings.TrimSpace(input.ReportReason) != "" {
+		reportLine = fmt.Sprintf("\n用户举报/巡查摘要: %s", strings.TrimSpace(input.ReportReason))
+	}
+	promptText := fmt.Sprintf(
+		"请审核以下图文动态：\n动态ID: %d\n触发环节: %s\n配图数: %d\n正文: %s%s\n请给出 JSON 审核结果。",
+		input.PostID,
+		trigger,
+		len(input.Images),
+		input.Content,
+		reportLine,
+	)
+	blocks = append(blocks, anthropic.NewTextBlock(promptText))
+	return r.reviewMultimodal(ctx, postModerationSystemPrompt, blocks)
+}
+
+func (r *AnthropicReviewer) ReviewComment(ctx context.Context, input CommentReviewInput) (ReviewResult, error) {
+	trigger := strings.TrimSpace(input.TriggerSource)
+	if trigger == "" {
+		trigger = "create"
+	}
+	reportLine := ""
+	if strings.TrimSpace(input.ReportReason) != "" {
+		reportLine = fmt.Sprintf("\n用户举报/巡查摘要: %s", strings.TrimSpace(input.ReportReason))
+	}
+	promptText := fmt.Sprintf(
+		"请审核以下评论：\n评论ID: %d\n所属内容: %s #%d\n触发环节: %s\n评论正文: %s%s\n请给出 JSON 审核结果。",
+		input.CommentID,
+		input.TargetType,
+		input.TargetID,
+		trigger,
+		input.Content,
+		reportLine,
+	)
+	blocks := []anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(promptText)}
+	return r.reviewMultimodal(ctx, commentModerationSystemPrompt, blocks)
+}
+
+func (r *AnthropicReviewer) reviewMultimodal(ctx context.Context, systemPrompt []anthropic.TextBlockParam, blocks []anthropic.ContentBlockParamUnion) (ReviewResult, error) {
 	reqMessages := []anthropic.MessageParam{
 		anthropic.NewUserMessage(blocks...),
 	}
-
-	msg, err := r.callWithRetry(ctx, reqMessages)
+	msg, err := r.callWithRetry(ctx, systemPrompt, reqMessages)
 	if err != nil {
 		return ReviewResult{}, err
 	}
@@ -146,7 +247,7 @@ func (r *AnthropicReviewer) ReviewVideo(ctx context.Context, input ReviewInput) 
 	return parseModerationResponse(strings.Join(textParts, "\n"))
 }
 
-func (r *AnthropicReviewer) callWithRetry(ctx context.Context, messages []anthropic.MessageParam) (*anthropic.Message, error) {
+func (r *AnthropicReviewer) callWithRetry(ctx context.Context, systemPrompt []anthropic.TextBlockParam, messages []anthropic.MessageParam) (*anthropic.Message, error) {
 	currentModel := r.primaryModel
 	consecutiveOverload := 0
 	var lastErr error
@@ -156,7 +257,7 @@ func (r *AnthropicReviewer) callWithRetry(ctx context.Context, messages []anthro
 		resp, err := r.client.Messages.New(reqCtx, anthropic.MessageNewParams{
 			Model:     anthropic.Model(currentModel),
 			MaxTokens: 512,
-			System:    moderationSystemPrompt,
+			System:    systemPrompt,
 			Messages:  messages,
 		})
 		cancel()

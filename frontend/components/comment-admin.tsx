@@ -7,7 +7,7 @@ import { useAuth } from '@/components/auth-provider';
 import { api } from '@/lib/api';
 import type { CommentPage, CommentReport, CommentReview, ContentComment, Page } from '@/lib/types';
 
-const labels: Record<string, string> = { pending: '待审核', approved: '已公开', rejected: '未通过', hidden: '已隐藏', edited: '作者编辑', deleted: '作者删除', resolved: '已处理', dismissed: '已驳回' };
+const labels: Record<string, string> = { pending: '待审核', approved: '已公开', rejected: '未通过', hidden: '已隐藏', edited: '作者编辑', deleted: '作者删除', resolved: '已处理', dismissed: '已驳回', needs_human: '转人工复审', ai_screen: 'AI 复审' };
 
 function History({ id }: { id: string }) {
   const { apiBase } = useAuth();
@@ -21,7 +21,7 @@ function History({ id }: { id: string }) {
     return () => controller.abort();
   },[apiBase,id,cursor,key]);
   const current = result?.key === key ? result : null;
-  return <div className="mt-4 rounded-xl bg-black/20 p-4 text-xs text-white/50"><p className="mb-3 font-semibold text-white/80">操作记录</p>{!current ? '正在加载…' : current.error ? <p role="alert">{current.error}<button onClick={() => setRetry(v=>v+1)} className="ml-3 underline">重试</button></p> : <>{current.data?.items.map(item => <p key={item.review_id} className="mb-3">{new Date(item.created_at).toLocaleString('zh-CN')} · 操作人 #{item.actor_id} · 版本 {item.version} · {labels[item.action] || item.action}{item.reason && ` · ${item.reason}`}</p>)}{current.data?.items.length === 0 && <p>暂无操作记录</p>}<div className="mt-3 flex gap-3"><button disabled={!cursor} onClick={()=>setCursor('')}>最新记录</button><button disabled={!current.data?.has_more} onClick={()=>setCursor(current.data?.next_cursor || '')}>更早记录</button></div></>}</div>;
+  return <div className="mt-4 rounded-xl bg-black/20 p-4 text-xs text-white/50"><p className="mb-3 font-semibold text-white/80">操作记录</p>{!current ? '正在加载…' : current.error ? <p role="alert">{current.error}<button onClick={() => setRetry(v=>v+1)} className="ml-3 underline">重试</button></p> : <>{current.data?.items.map(item => <p key={item.review_id} className="mb-3">{new Date(item.created_at).toLocaleString('zh-CN')} · {item.actor_id === '0' ? 'AI 机审' : `操作人 #${item.actor_id}`} · 版本 {item.version} · {labels[item.action] || item.action}{item.reason && ` · ${item.reason}`}</p>)}{current.data?.items.length === 0 && <p>暂无操作记录</p>}<div className="mt-3 flex gap-3"><button disabled={!cursor} onClick={()=>setCursor('')}>最新记录</button><button disabled={!current.data?.has_more} onClick={()=>setCursor(current.data?.next_cursor || '')}>更早记录</button></div></>}</div>;
 }
 
 function ReviewActions({ comment, onDone }: { comment: Pick<ContentComment,'comment_id'|'version'|'audit_status'>; onDone:()=>void }) {

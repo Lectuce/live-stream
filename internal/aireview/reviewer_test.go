@@ -173,3 +173,50 @@ func TestAnthropicReviewerMultimodalAndRetryFallback(t *testing.T) {
 		t.Fatalf("expected fallback model switch after 2 overloads, got %v", seenModels)
 	}
 }
+
+func TestAnthropicReviewerPostAndComment(t *testing.T) {
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "application/json")
+			_, _ = rec.WriteString(`{
+				"id":"msg_2",
+				"type":"message",
+				"role":"assistant",
+				"model":"test-model",
+				"content":[{"type":"text","text":"{\"decision\":\"approved\",\"risk_level\":\"low\",\"confidence\":0.97,\"reason\":\"正常内容\"}"}],
+				"stop_reason":"end_turn",
+				"usage":{"input_tokens":50,"output_tokens":15}
+			}`)
+			return rec.Result(), nil
+		}),
+	}
+	reviewer, err := NewAnthropicReviewerWithOptions(model.AIReviewConfig{
+		Enabled:        true,
+		APIKey:         "test-key",
+		BaseURL:        "https://api.example.test",
+		Model:          "test-model",
+		MaxRetries:     2,
+		TimeoutSeconds: 5,
+	}, option.WithHTTPClient(httpClient))
+	if err != nil {
+		t.Fatal(err)
+	}
+	postRes, err := reviewer.ReviewPost(context.Background(), PostReviewInput{
+		PostID:  11,
+		Content: "今日分享",
+		Images:  [][]byte{[]byte("fake-jpg")},
+	})
+	if err != nil || postRes.Decision != "approved" || postRes.RiskLevel != "low" {
+		t.Fatalf("unexpected post review result: %+v err=%v", postRes, err)
+	}
+	commentRes, err := reviewer.ReviewComment(context.Background(), CommentReviewInput{
+		CommentID:  22,
+		TargetType: "video",
+		TargetID:   9,
+		Content:    "讲得很清晰",
+	})
+	if err != nil || commentRes.Decision != "approved" || commentRes.RiskLevel != "low" {
+		t.Fatalf("unexpected comment review result: %+v err=%v", commentRes, err)
+	}
+}

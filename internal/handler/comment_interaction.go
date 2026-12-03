@@ -61,6 +61,7 @@ func EditComment(c *gin.Context) {
 		commentError(c, err)
 		return
 	}
+	_ = service.EnqueueCommentAIReview(c.Request.Context(), id, req.Version+1, "edit")
 	c.JSON(200, gin.H{"message": "修改已提交，等待审核"})
 }
 
@@ -109,6 +110,7 @@ func ReportComment(c *gin.Context) {
 		commentError(c, err)
 		return
 	}
+	_ = service.EnqueueReportTargetAIReview(c.Request.Context(), "comment", id)
 	c.JSON(200, gin.H{"message": "举报已提交，请勿重复提交"})
 }
 

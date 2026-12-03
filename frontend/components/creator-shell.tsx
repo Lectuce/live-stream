@@ -1,13 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowUpRight, Clapperboard, FileVideo, LayoutDashboard, Lightbulb, LoaderCircle, LogIn, Upload } from 'lucide-react';
+import { ArrowUpRight, Clapperboard, FileVideo, LayoutDashboard, Lightbulb, LoaderCircle, LogIn, MessageSquare, MessageSquareText, ShieldAlert, Upload } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { AppHeader } from '@/components/app-header';
 import { AuthDialog } from '@/components/auth-dialog';
 import { useAuth } from '@/components/auth-provider';
 
-export function CreatorShell({ active, children }: { active: 'studio' | 'upload' | 'review' | 'comments' | 'reports'; children: ReactNode }) {
+export function CreatorShell({ active, children }: { active: 'studio' | 'upload' | 'posts' | 'review' | 'comments' | 'reports'; children: ReactNode }) {
   const { user } = useAuth();
   return <>
     <AppHeader />
@@ -19,11 +19,11 @@ export function CreatorShell({ active, children }: { active: 'studio' | 'upload'
             <div className="min-w-0"><p className="truncate text-sm font-semibold">{user?.user_name || '创作者工作台'}</p><p className="mt-1 text-[10px] tracking-[.14em] text-white/35">CREATOR STUDIO</p></div>
           </div>
           <nav aria-label="创作导航" className="flex flex-wrap gap-2 lg:flex-col">
-            <Link href="/posts" className="creator-nav"><FileVideo className="size-4" />动态管理</Link>
+            <Link href="/posts" aria-current={active === 'posts' ? 'page' : undefined} className={`creator-nav ${active === 'posts' ? 'creator-nav-active' : ''}`}><MessageSquareText className="size-4" />动态管理</Link>
             <Link href="/upload" aria-current={active === 'upload' ? 'page' : undefined} className={`creator-nav ${active === 'upload' ? 'creator-nav-active' : ''}`}><Upload className="size-4" />发布视频</Link>
             <Link href="/studio" aria-current={active === 'studio' ? 'page' : undefined} className={`creator-nav ${active === 'studio' ? 'creator-nav-active' : ''}`}><LayoutDashboard className="size-4" />稿件管理</Link>
             {user?.role === 'admin' && <Link href="/admin/videos" aria-current={active === 'review' ? 'page' : undefined} className={`creator-nav ${active === 'review' ? 'creator-nav-active' : ''}`}><FileVideo className="size-4" />视频审核</Link>}
-            {user?.role === 'admin' && <><Link href="/admin/comments" className={`creator-nav ${active === 'comments' ? 'creator-nav-active' : ''}`} aria-current={active === 'comments' ? 'page' : undefined}>评论审核</Link><Link href="/admin/reports" className={`creator-nav ${active === 'reports' ? 'creator-nav-active' : ''}`} aria-current={active === 'reports' ? 'page' : undefined}>举报处理</Link></>}
+            {user?.role === 'admin' && <><Link href="/admin/comments" className={`creator-nav ${active === 'comments' ? 'creator-nav-active' : ''}`} aria-current={active === 'comments' ? 'page' : undefined}><MessageSquare className="size-4" />评论审核</Link><Link href="/admin/reports" className={`creator-nav ${active === 'reports' ? 'creator-nav-active' : ''}`} aria-current={active === 'reports' ? 'page' : undefined}><ShieldAlert className="size-4" />举报处理</Link></>}
             <Link href="/video" className="creator-nav hidden lg:flex"><FileVideo className="size-4" />视频广场<ArrowUpRight className="ml-auto size-3.5 text-white/30" /></Link>
           </nav>
           <div className="mt-12 hidden rounded-xl border border-white/8 bg-white/[.025] p-4 lg:block">

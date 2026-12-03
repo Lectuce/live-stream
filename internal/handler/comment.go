@@ -117,6 +117,9 @@ func createComment(c *gin.Context, targetType string) {
 		commentError(c, err)
 		return
 	}
+	if comment != nil && comment.AuditStatus == "pending" {
+		_ = service.EnqueueCommentAIReview(c.Request.Context(), comment.ID, comment.Version, "create")
+	}
 	c.JSON(200, gin.H{"data": comment, "message": "评论已提交，等待审核"})
 }
 

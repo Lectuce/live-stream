@@ -275,10 +275,8 @@ func SubmitReport(c *gin.Context) {
 		interactionError(c, err)
 		return
 	}
-	if req.TargetType == "video" {
-		if id, err := strconv.ParseUint(ref, 10, 64); err == nil && id > 0 {
-			_ = service.EnqueueReportVideoAIReview(c.Request.Context(), id)
-		}
+	if id, err := strconv.ParseUint(ref, 10, 64); err == nil && id > 0 {
+		_ = service.EnqueueReportTargetAIReview(c.Request.Context(), req.TargetType, id)
 	}
 	c.JSON(200, gin.H{"message": "举报已提交"})
 }

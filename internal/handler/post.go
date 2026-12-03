@@ -16,6 +16,7 @@ import (
 	"live-stream/internal/middleware"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
+	"live-stream/internal/service"
 )
 
 func postError(c *gin.Context, err error) {
@@ -212,6 +213,7 @@ func PublishPost(c *gin.Context) {
 		postError(c, err)
 		return
 	}
+	_ = service.EnqueuePostAIReview(c.Request.Context(), id, req.Version, "publish")
 	GetMyPost(c)
 }
 

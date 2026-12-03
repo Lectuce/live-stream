@@ -4,19 +4,22 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ImagePlus, LoaderCircle, Send, Trash2, X } from 'lucide-react';
-import { AppHeader } from '@/components/app-header';
-import { CreatorAccess } from '@/components/creator-shell';
+import { CreatorAccess, CreatorShell } from '@/components/creator-shell';
 import { useAuth } from '@/components/auth-provider';
 import { api } from '@/lib/api';
 import type { Post, PostImage } from '@/lib/types';
 
 export function PostComposer({ id }: { id: string }) {
   const { user, loading, apiBase } = useAuth();
-  return <><AppHeader /><main className="mx-auto max-w-3xl px-4 py-8">
-    <Link href="/posts" className="text-sm text-white/50">← 我的动态</Link>
-    <div className="mt-6 mb-7"><p className="text-xs tracking-widest text-[#ff786c]">SHARE A MOMENT</p><h1 className="mt-2 text-3xl font-bold">{id ? '编辑动态' : '分享此刻'}</h1><p className="mt-3 text-sm text-white/45">用文字和图片，记录值得分享的事。</p></div>
-    {loading || !user ? <CreatorAccess loading={loading} /> : <Composer key={`${apiBase}:${user.user_id}:${id}`} base={apiBase} initialID={id} />}
-  </main></>;
+  return (
+    <CreatorShell active="posts">
+      <div className="mx-auto max-w-3xl">
+        <Link href="/posts" className="text-sm text-white/50">← 我的动态</Link>
+        <div className="mt-6 mb-7"><p className="text-xs tracking-widest text-[#ff786c]">SHARE A MOMENT</p><h1 className="mt-2 text-3xl font-bold">{id ? '编辑动态' : '分享此刻'}</h1><p className="mt-3 text-sm text-white/45">用文字和图片，记录值得分享的事。</p></div>
+        {loading || !user ? <CreatorAccess loading={loading} /> : <Composer key={`${apiBase}:${user.user_id}:${id}`} base={apiBase} initialID={id} />}
+      </div>
+    </CreatorShell>
+  );
 }
 
 function Composer({ base, initialID }: { base: string; initialID: string }) {

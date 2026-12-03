@@ -30,6 +30,7 @@ const actions: Record<string, string> = {
   restored: '恢复内容',
   resolved: '标记已处理',
   dismissed: '驳回举报',
+  ai_screen: 'AI 复审',
 };
 export function ReportAdmin() {
   const { user, loading, apiBase } = useAuth();
