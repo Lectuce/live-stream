@@ -8,7 +8,7 @@ import { useAuth } from '@/components/auth-provider';
 import { api } from '@/lib/api';
 import type { ReviewDetail, ReviewPage } from '@/lib/types';
 
-function ReviewPanel({ base, id, onReviewed }: { base: string; id: string; onReviewed: () => void }) {
+function ReviewPanel({ base, id, refreshKey, onReviewed }: { base: string; id: string; refreshKey: number; onReviewed: () => void }) {
   const [result, setResult] = useState<{ data?: ReviewDetail; error?: string } | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -22,12 +22,15 @@ function ReviewPanel({ base, id, onReviewed }: { base: string; id: string; onRev
     active.current = true;
     const controller = new AbortController();
     void api.reviewDetail(base, id, controller.signal).then(({ data }) => {
-      if (!controller.signal.aborted) setResult({ data });
+      if (!controller.signal.aborted) {
+        setResult({ data });
+        setStale(false);
+      }
     }).catch((err: unknown) => {
       if (!controller.signal.aborted) setResult({ error: err instanceof Error ? err.message : '读取失败' });
     });
     return () => { active.current = false; controller.abort(); };
-  }, [base, id]);
+  }, [base, id, refreshKey]);
 
   async function submit(decision: 'approved' | 'rejected') {
     const video = result?.data;
@@ -88,7 +91,7 @@ function ReviewWorkspace({ base }: { base: string }) {
     });
     return () => controller.abort();
   }, [base, status, cursor, key]);
-  const current = result?.key === key ? result : null;
+  const current = result;
   async function triggerRescan() {
     if (rescanBusy) return;
     setRescanBusy(true);
@@ -107,8 +110,8 @@ function ReviewWorkspace({ base }: { base: string }) {
     <div className="mt-7 flex flex-wrap items-center justify-between gap-3"><div className="flex gap-1 rounded-lg bg-white/5 p-1">{[['pending', '待审核'], ['approved', '已通过'], ['rejected', '已拒绝']].map(([value, label]) => <button type="button" key={value} onClick={() => { setStatus(value); setCursor(''); setSelected(''); setNotice(''); }} className={`rounded-md px-4 py-2 text-sm ${status === value ? 'bg-[#ff4d3d]/15 text-[#ff786c]' : 'text-white/45 hover:text-white'}`}>{label}</button>)}</div><div className="flex flex-wrap gap-2"><button type="button" disabled={rescanBusy} onClick={() => void triggerRescan()} className="creator-secondary"><ShieldCheck className="size-4" />{rescanBusy ? '回扫入队中…' : 'AI 补审/存量回扫'}</button><button type="button" onClick={() => { setRefresh(v => v + 1); setNotice(''); }} className="creator-secondary"><RefreshCw className="size-4" />刷新</button></div></div>
     {notice && <output className="mt-4 block text-sm text-emerald-300">{notice}</output>}
     <div className="mt-5 grid items-start gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
-      <section className="creator-panel overflow-hidden" aria-label="审核队列"><div className="border-b border-white/8 p-4 text-xs text-white/45">审核队列 · 本页 {current?.data?.items.length ?? '—'} 条</div>{!current ? <p className="p-8 text-sm text-white/40">正在加载…</p> : current.error ? <p role="alert" className="p-5 text-sm text-red-300">{current.error}</p> : <><div className="divide-y divide-white/6">{current.data?.items.map(video => <button key={video.video_id} type="button" onClick={() => setSelected(video.video_id)} aria-pressed={selected === video.video_id} className={`block w-full p-4 text-left transition hover:bg-white/5 ${selected === video.video_id ? 'border-l-2 border-[#ff4d3d] bg-[#ff4d3d]/5' : ''}`}><p className="line-clamp-2 break-words text-sm font-medium leading-6">{video.title}</p><p className="mt-2 text-xs text-white/40">{video.owner_username || `作者 #${video.owner_id}`} · 版本 {video.content_version}</p><p className="mt-2 text-[11px] text-white/25">提交 {videoDate(video.submitted_at || video.created_at)}</p></button>)}{current.data?.items.length === 0 && <div className="px-5 py-12 text-center"><ShieldCheck className="mx-auto mb-3 size-8 text-white/20" /><p className="text-sm text-white/45">当前没有此状态的稿件</p></div>}</div><div className="flex justify-between gap-2 border-t border-white/8 p-3"><button type="button" disabled={!cursor} onClick={() => { setCursor(''); setSelected(''); }} className="creator-secondary px-3 text-xs">第一页</button><button type="button" disabled={!current.data?.has_more} onClick={() => { setCursor(current.data?.next_cursor || ''); setSelected(''); }} className="creator-secondary px-3 text-xs">下一页<ChevronRight className="size-3" /></button></div></>}</section>
-      {selected ? <ReviewPanel key={`${selected}:${refresh}`} base={base} id={selected} onReviewed={() => { setSelected(''); setRefresh(v => v + 1); setNotice('审核结果已保存'); }} /> : <div className="creator-panel flex min-h-80 flex-col items-center justify-center gap-4 p-6 text-center"><ShieldCheck className="size-10 text-[#ff786c]/60" /><h2 className="font-semibold">选择一条稿件开始审核</h2><p className="max-w-xs text-xs leading-6 text-white/40">预览视频、查看文字信息，为作者提供明确的审核结果。</p></div>}
+      <section className="creator-panel min-h-80 overflow-hidden" aria-label="审核队列"><div className="border-b border-white/8 p-4 text-xs text-white/45">审核队列 · 本页 {current?.data?.items.length ?? '—'} 条</div>{!current ? <div className="min-h-64" /> : current.error ? <p role="alert" className="p-5 text-sm text-red-300">{current.error}</p> : <><div className="divide-y divide-white/6">{current.data?.items.map(video => <button key={video.video_id} type="button" onClick={() => setSelected(video.video_id)} aria-pressed={selected === video.video_id} className={`block w-full p-4 text-left transition hover:bg-white/5 ${selected === video.video_id ? 'border-l-2 border-[#ff4d3d] bg-[#ff4d3d]/5' : ''}`}><p className="line-clamp-2 break-words text-sm font-medium leading-6">{video.title}</p><p className="mt-2 text-xs text-white/40">{video.owner_username || `作者 #${video.owner_id}`} · 版本 {video.content_version}</p><p className="mt-2 text-[11px] text-white/25">提交 {videoDate(video.submitted_at || video.created_at)}</p></button>)}{current.data?.items.length === 0 && <div className="px-5 py-12 text-center"><ShieldCheck className="mx-auto mb-3 size-8 text-white/20" /><p className="text-sm text-white/45">当前没有此状态的稿件</p></div>}</div><div className="flex justify-between gap-2 border-t border-white/8 p-3"><button type="button" disabled={!cursor} onClick={() => { setCursor(''); setSelected(''); }} className="creator-secondary px-3 text-xs">第一页</button><button type="button" disabled={!current.data?.has_more} onClick={() => { setCursor(current.data?.next_cursor || ''); setSelected(''); }} className="creator-secondary px-3 text-xs">下一页<ChevronRight className="size-3" /></button></div></>}</section>
+      {selected ? <ReviewPanel key={selected} base={base} id={selected} refreshKey={refresh} onReviewed={() => { setSelected(''); setRefresh(v => v + 1); setNotice('审核结果已保存'); }} /> : <div className="creator-panel flex min-h-80 flex-col items-center justify-center gap-4 p-6 text-center"><ShieldCheck className="size-10 text-[#ff786c]/60" /><h2 className="font-semibold">选择一条稿件开始审核</h2><p className="max-w-xs text-xs leading-6 text-white/40">预览视频、查看文字信息，为作者提供明确的审核结果。</p></div>}
     </div>
   </>;
 }

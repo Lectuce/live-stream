@@ -81,7 +81,7 @@ function ReportQueue() {
           ))}
         </select>
       </div>
-      <Reports key={`${status}:${kind}`} status={status} kind={kind} />
+      <Reports status={status} kind={kind} />
     </>
   );
 }
@@ -145,11 +145,14 @@ function Reports({ status, kind }: { status: string; kind: string }) {
       <button
         className="creator-secondary mb-5"
         disabled={busy}
-        onClick={() => setReload((v) => v + 1)}
+        onClick={() => {
+          setPage(null);
+          setReload((v) => v + 1);
+        }}
       >
         刷新列表
       </button>
-      {!page && !error && <p>正在读取举报…</p>}
+      {!page && !error && <div className="min-h-60" />}
       {page?.items.length === 0 && (
         <div className="creator-panel p-12 text-center text-white/40">
           暂无这类举报

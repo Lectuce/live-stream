@@ -126,7 +126,7 @@ export function VideoDiscovery({
         </section>
         <DiscoveryNavigation mode={mode} category={category} />
         <DiscoveryGrid
-          key={`${apiBase}:${mode}:${category}`}
+          key={apiBase}
           mode={mode}
           category={category}
         />
@@ -134,6 +134,11 @@ export function VideoDiscovery({
     </>
   );
 }
+
+const discoveryCache = new Map<
+  string,
+  { items: Array<VideoCardData & { token: string }>; next: string; more: boolean }
+>();
 
 function DiscoveryGrid({
   mode,
@@ -143,36 +148,72 @@ function DiscoveryGrid({
   category: string;
 }) {
   const { apiBase } = useAuth();
+  const cacheKey = `${apiBase}:${mode}:${category}`;
+  const cached = discoveryCache.get(cacheKey);
   const [items, setItems] = useState<Array<VideoCardData & { token: string }>>(
-    [],
+    () => cached?.items ?? [],
   );
   const [cursor, setCursor] = useState('');
-  const [next, setNext] = useState('');
-  const [more, setMore] = useState(false);
+  const [next, setNext] = useState(() => cached?.next ?? '');
+  const [more, setMore] = useState(() => cached?.more ?? false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [expired, setExpired] = useState(false);
   const [effectiveMode, setEffectiveMode] = useState(mode);
   const [degraded, setDegraded] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [prevCacheKey, setPrevCacheKey] = useState(cacheKey);
   const sentinel = useRef<HTMLDivElement>(null);
   const pending = useRef(true);
+
+  if (prevCacheKey !== cacheKey) {
+    setPrevCacheKey(cacheKey);
+    const nextCached = discoveryCache.get(cacheKey);
+    setLoading(true);
+    setError('');
+    setExpired(false);
+    setEffectiveMode(mode);
+    setDegraded(false);
+    setCursor('');
+    if (nextCached) {
+      setItems(nextCached.items);
+      setNext(nextCached.next);
+      setMore(nextCached.more);
+    }
+  }
+
   useEffect(() => {
     const controller = new AbortController();
+    pending.current = true;
+    const requestCacheKey = `${apiBase}:${mode}:${category}`;
+    const isFirstPage = cursor === '';
     void videoDiscovery
       .page(apiBase, effectiveMode, category, cursor, controller.signal)
       .then(({ data }) => {
         if (controller.signal.aborted) return;
         if (data.has_more && (!data.next_cursor || data.next_cursor === cursor))
           throw new Error('加载异常，请刷新');
+        const nextPageItems = data.items.map((v) => ({
+          ...v,
+          token: data.delivery_token,
+        }));
         setItems((previous) => {
-          const seen = new Set(previous.map((v) => v.video_id));
-          return [
-            ...previous,
-            ...data.items
-              .filter((v) => !seen.has(v.video_id))
-              .map((v) => ({ ...v, token: data.delivery_token })),
-          ];
+          let merged: Array<VideoCardData & { token: string }>;
+          if (isFirstPage) {
+            merged = nextPageItems;
+          } else {
+            const seen = new Set(previous.map((v) => v.video_id));
+            merged = [
+              ...previous,
+              ...nextPageItems.filter((v) => !seen.has(v.video_id)),
+            ];
+          }
+          discoveryCache.set(requestCacheKey, {
+            items: merged,
+            next: data.next_cursor,
+            more: data.has_more,
+          });
+          return merged;
         });
         setNext(data.next_cursor);
         setMore(data.has_more);
@@ -195,7 +236,7 @@ function DiscoveryGrid({
         }
       });
     return () => controller.abort();
-  }, [apiBase, effectiveMode, category, cursor, revision]);
+  }, [apiBase, mode, effectiveMode, category, cursor, revision]);
   const loadMore = useCallback(() => {
     if (pending.current || !more || !next || error) return;
     pending.current = true;
@@ -220,10 +261,7 @@ function DiscoveryGrid({
     setLoading(true);
     setError('');
     setExpired(false);
-    setItems([]);
     setCursor('');
-    setNext('');
-    setMore(false);
     setEffectiveMode(mode);
     setDegraded(false);
     setRevision((v) => v + 1);
@@ -248,7 +286,7 @@ function DiscoveryGrid({
           </button>
         </p>
       )}
-      <div className="mt-6 grid grid-cols-1 gap-x-5 gap-y-7 min-[460px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <div className="mt-6 min-h-[280px] grid grid-cols-1 gap-x-5 gap-y-7 min-[460px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {items.map((item) => (
           <DiscoveryCard key={item.video_id} item={item} token={item.token} />
         ))}
