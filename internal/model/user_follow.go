@@ -24,3 +24,17 @@ type FollowState struct {
 	Following     bool  `json:"following"`
 	FollowerCount int64 `json:"follower_count"`
 }
+
+type FollowUserItem struct {
+	UserID    uint64 `json:"user_id,string"`
+	UserName  string `json:"user_name"`
+	AvatarURL string `json:"avatar_url"`
+	Bio       string `json:"bio"`
+	CursorID  uint64 `json:"-"`
+}
+
+type FollowUserPage struct {
+	Items      []FollowUserItem `json:"items"`
+	NextCursor string           `json:"next_cursor"`
+	HasMore    bool             `json:"has_more"`
+}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import { ArrowLeft, CircleStop, Clock3, Heart, History, LoaderCircle, MessageCircle, Radio, RefreshCw, Send, Signal, SignalLow, Users } from 'lucide-react';
 import Link from 'next/link';
 import { AppHeader } from '@/components/app-header';
@@ -54,6 +55,7 @@ export function LiveRoom({ roomId }: { roomId: number }) {
   const oldestHistoryIDRef = useRef(0);
   const seenOverlayIDsRef = useRef<Set<string>>(new Set());
   const nextOverlayLaneRef = useRef(0);
+  const [failedCoverUrl, setFailedCoverUrl] = useState('');
   const { messages, connection, onlineCount, likeCount, deliveryMode, roomStatus, error, send, likeSendState } = useLiveRoom(apiBase, roomId, room?.status === 1, room?.like_count || 0);
 
   const loadRoom = useCallback(async () => {
@@ -202,6 +204,7 @@ export function LiveRoom({ roomId }: { roomId: number }) {
   if (!room) return null;
 
   const isOwner = user?.user_id === room.owner_id;
+  const showRoomCover = !!room.cover_url && failedCoverUrl !== room.cover_url;
   return (
     <div className="min-h-screen bg-[#080a0f]">
       <AppHeader />
@@ -210,12 +213,23 @@ export function LiveRoom({ roomId }: { roomId: number }) {
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
           <section className="min-w-0">
             <div className="relative aspect-video overflow-hidden rounded-xl border border-white/9 bg-black shadow-[0_30px_80px_rgb(0_0_0/35%)]">
-              {room.status === 1 ? <>{room.play_url && !room.play_url.includes('live.example.com') ? <LivePlayer key={room.play_url} src={room.play_url} /> : <div className="absolute inset-0 grid place-items-center bg-[#090b10]"><div className="text-center"><div className="mx-auto grid size-20 place-items-center rounded-full border border-white/8 bg-white/[.025]"><Radio className="size-8 text-[#ff6255]" /></div><p className="mt-5 font-semibold">主播暂未推流</p></div></div>}<div className="danmaku-stage pointer-events-none absolute inset-0 overflow-hidden" aria-label="弹幕层">{overlayItems.map(({ message, lane, durationSec }) => <div key={message.message_id || `${message.room_seq}-${message.id}`} className="danmaku-fly absolute right-0 max-w-[70%] whitespace-nowrap rounded-full bg-black/55 px-3 py-1.5 text-sm font-medium text-white shadow" style={{ top: `${8 + lane * 11}%`, animationDuration: `${durationSec}s` }}>{message.content}</div>)}</div></> : <div className="absolute inset-0 grid place-items-center"><div className="text-center"><CircleStop className="mx-auto size-10 text-white/20" /><h2 className="mt-4 text-xl font-bold">直播已结束</h2></div></div>}
+              {room.status === 1 ? <>{room.play_url && !room.play_url.includes('live.example.com') ? <LivePlayer key={room.play_url} src={room.play_url} /> : <div className="absolute inset-0 grid place-items-center bg-[#090b10]">{showRoomCover && <Image unoptimized fill src={room.cover_url!} alt={room.room_title} sizes="(max-width: 1280px) 100vw, 70vw" className="object-cover opacity-35" onError={() => setFailedCoverUrl(room.cover_url || '')} />}<div className="relative text-center"><div className="mx-auto grid size-20 place-items-center rounded-full border border-white/8 bg-black/40"><Radio className="size-8 text-[#ff6255]" /></div><p className="mt-5 font-semibold">主播暂未推流</p></div></div>}<div className="danmaku-stage pointer-events-none absolute inset-0 overflow-hidden" aria-label="弹幕层">{overlayItems.map(({ message, lane, durationSec }) => <div key={message.message_id || `${message.room_seq}-${message.id}`} className="danmaku-fly absolute right-0 max-w-[70%] whitespace-nowrap rounded-full bg-black/55 px-3 py-1.5 text-sm font-medium text-white shadow" style={{ top: `${8 + lane * 11}%`, animationDuration: `${durationSec}s` }}>{message.content}</div>)}</div></> : <div className="absolute inset-0 grid place-items-center">{showRoomCover && <Image unoptimized fill src={room.cover_url!} alt={room.room_title} sizes="(max-width: 1280px) 100vw, 70vw" className="object-cover opacity-30" onError={() => setFailedCoverUrl(room.cover_url || '')} />}<div className="relative text-center"><CircleStop className="mx-auto size-10 text-white/30" /><h2 className="mt-4 text-xl font-bold">直播已结束</h2></div></div>}
               <div className="absolute left-3 top-3 flex items-center gap-2"><span className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-bold ${room.status === 1 ? 'bg-[#ff4d3d]' : 'bg-white/10'}`}><span className={`size-1.5 rounded-full bg-white ${room.status === 1 ? 'live-dot' : ''}`} />{room.status === 1 ? '直播中' : '已结束'}</span></div>
             </div>
             <div className="mt-4 flex flex-col gap-4 rounded-xl border border-white/8 bg-[#0e1117] p-5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 items-center gap-3"><Avatar size="lg"><AvatarFallback className="bg-[#ff4d3d]/10 text-[#ff6b5e]">{(room.owner_username || 'L').slice(0, 1)}</AvatarFallback></Avatar><div className="min-w-0"><h1 className="truncate text-xl font-bold tracking-tight sm:text-2xl">{room.room_title}</h1><p className="mt-1 text-sm text-white/38">{room.owner_username || `主播 #${room.owner_id}`}{room.start_at && ` · ${new Date(room.start_at).toLocaleString('zh-CN')}`}</p></div></div>
-              <div className="flex flex-wrap items-center gap-2">{!isOwner && <FollowButton userId={String(room.owner_id)} />}<div className="flex items-center gap-4 pr-2 text-sm text-white/45"><span className="flex items-center gap-1.5"><Users className="size-4" />{onlineCount}</span><span className="flex items-center gap-1.5"><Heart className={likeSendState === 'accepted' ? 'size-4 fill-[#ff6255] text-[#ff6255]' : 'size-4'} />{likeCount}</span></div><Button type="button" variant="outline" disabled={room.status !== 1 || connection !== 'open'} onClick={like} className="min-w-24 border-white/10 bg-white/4 hover:border-[#ff4d3d]/30 hover:text-[#ff6b5e]"><Heart className={likeSendState === 'accepted' ? 'fill-[#ff6255] text-[#ff6255]' : ''} />{likeSendState === 'accepted' ? '已点赞' : likeSendState === 'error' ? '重试' : '点赞'}</Button></div>
+              <div className="flex min-w-0 items-center gap-3">
+                <Link href={`/space/${room.owner_id}`} className="shrink-0">
+                  <Avatar size="lg"><AvatarFallback className="bg-[#ff4d3d]/10 text-[#ff6b5e]">{(room.owner_username || 'L').slice(0, 1)}</AvatarFallback></Avatar>
+                </Link>
+                <div className="min-w-0">
+                  <h1 className="truncate text-xl font-bold tracking-tight sm:text-2xl">{room.room_title}</h1>
+                  <p className="mt-1 text-sm text-white/38">
+                    <Link href={`/space/${room.owner_id}`} className="hover:text-[#ff8a80]">{room.owner_username || `主播 #${room.owner_id}`}</Link>
+                    {room.start_at && ` · ${new Date(room.start_at).toLocaleString('zh-CN')}`}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">{!isOwner && <FollowButton userId={String(room.owner_id)} />}<div className="flex items-center gap-4 pr-2 text-sm text-white/45"><span className="flex items-center gap-1.5"><Users className="size-4" />{onlineCount}</span><span className="flex items-center gap-1.5"><Heart className={likeSendState === 'accepted' ? 'size-4 fill-[#ff6255] text-[#ff6255]' : 'size-4'} />{likeCount}</span></div><Button type="button" variant="outline" disabled={room.status !== 1 || connection !== 'open'} onClick={like} className="min-w-24 border-white/10 bg-white/4 hover:border-[#ff4d3d]/30 hover:text-[#ff6b5e]"><Heart className={likeSendState === 'accepted' ? 'fill-[#ff6255] text-[#ff6255]' : ''} />{likeSendState === 'accepted' ? '已点赞' : likeSendState === 'error' ? '重试' : '点赞'}</Button></div>
             </div>
             {(pageError || error) && <div className="mt-4 rounded-lg border border-red-400/15 bg-red-400/5 px-4 py-3 text-sm text-red-300">{pageError || error}</div>}
           </section>

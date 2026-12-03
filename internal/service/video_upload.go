@@ -130,6 +130,7 @@ func AttachVideoUpload(ctx context.Context, id, ownerID uint64, filename string,
 		audit = "approved"
 	}
 	playURL := fmt.Sprintf("/api/v1/videos/%d/media", id)
+	coverURL := fmt.Sprintf("/api/v1/videos/%d/cover", id)
 	var (
 		rows int64
 		err  error
@@ -145,6 +146,181 @@ func AttachVideoUpload(ctx context.Context, id, ownerID uint64, filename string,
 	if rows == 0 {
 		return nil, ErrVideoNotReady
 	}
+	_, _ = EnsureVideoCover(ctx, filename, duration)
 	// No fallible follow-up read after commit: callers may delete the file on error.
-	return &model.Video{VideoID: id, OwnerID: ownerID, DurationMS: duration, PlayURL: playURL, ProcessStatus: "ready", PublishStatus: "draft", AuditStatus: audit}, nil
+	return &model.Video{VideoID: id, OwnerID: ownerID, DurationMS: duration, PlayURL: playURL, CoverURL: coverURL, ProcessStatus: "ready", PublishStatus: "draft", AuditStatus: audit}, nil
+}
+
+func writeCoverFileAtomically(dir, dstPath, pattern string, data []byte) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	tmpFile, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func VideoCustomCoverPath(videoID uint64) (string, error) {
+	dir, err := VideoStorageDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, fmt.Sprintf("custom-%d.jpg", videoID)), nil
+}
+
+// SaveVideoCustomCover stores a user-uploaded JPEG cover for an owned video.
+func SaveVideoCustomCover(ctx context.Context, videoID, ownerID uint64, jpegBytes []byte) (*model.OwnerVideo, error) {
+	v, err := repo.SelectVideo(ctx, videoID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrVideoNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if v.OwnerID != ownerID {
+		return nil, ErrVideoForbidden
+	}
+	dir, err := VideoStorageDir()
+	if err != nil {
+		return nil, err
+	}
+	customPath, err := VideoCustomCoverPath(videoID)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeCoverFileAtomically(dir, customPath, "video-custom-*.jpg", jpegBytes); err != nil {
+		return nil, err
+	}
+	coverURL := fmt.Sprintf("/api/v1/videos/%d/cover?v=%d", videoID, time.Now().Unix())
+	updated, err := repo.UpdateVideoCoverURL(ctx, videoID, ownerID, coverURL)
+	if err != nil {
+		return nil, err
+	}
+	InvalidatePublicVideoCache(videoID)
+	res := model.ToOwnerVideo(*updated)
+	return &res, nil
+}
+
+// ResetVideoCoverToFrame removes a video's custom cover and reverts to auto frame extraction.
+func ResetVideoCoverToFrame(ctx context.Context, videoID, ownerID uint64) (*model.OwnerVideo, error) {
+	v, err := repo.SelectVideo(ctx, videoID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrVideoNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if v.OwnerID != ownerID {
+		return nil, ErrVideoForbidden
+	}
+	if customPath, pathErr := VideoCustomCoverPath(videoID); pathErr == nil {
+		_ = os.Remove(customPath)
+	}
+	coverURL := ""
+	if v.MediaFile != "" {
+		_, _ = EnsureVideoCover(ctx, v.MediaFile, v.DurationMS)
+		coverURL = fmt.Sprintf("/api/v1/videos/%d/cover?v=%d", videoID, time.Now().Unix())
+	}
+	updated, err := repo.UpdateVideoCoverURL(ctx, videoID, ownerID, coverURL)
+	if err != nil {
+		return nil, err
+	}
+	InvalidatePublicVideoCache(videoID)
+	res := model.ToOwnerVideo(*updated)
+	return &res, nil
+}
+
+// ResolveVideoCoverPath returns custom cover if uploaded, otherwise falls back to ffmpeg frame extraction.
+func ResolveVideoCoverPath(ctx context.Context, video *model.Video) (string, error) {
+	if video == nil {
+		return "", ErrVideoNotFound
+	}
+	if customPath, err := VideoCustomCoverPath(video.VideoID); err == nil {
+		if info, statErr := os.Stat(customPath); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			return customPath, nil
+		}
+	}
+	return EnsureVideoCover(ctx, video.MediaFile, video.DurationMS)
+}
+
+// EnsureVideoCover returns a cached JPEG cover path for mediaFile or extracts one frame via ffmpeg.
+func EnsureVideoCover(ctx context.Context, mediaFile string, durationMS uint64) (string, error) {
+	base := filepath.Base(mediaFile)
+	if base == "" || base != mediaFile || filepath.Ext(base) != ".mp4" {
+		return "", ErrVideoNotFound
+	}
+	dir, err := VideoStorageDir()
+	if err != nil {
+		return "", err
+	}
+	coverPath := filepath.Join(dir, strings.TrimSuffix(base, ".mp4")+".jpg")
+	if info, statErr := os.Stat(coverPath); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		return coverPath, nil
+	}
+	videoPath := filepath.Join(dir, base)
+	if _, statErr := os.Stat(videoPath); statErr != nil {
+		return "", statErr
+	}
+	tmpFile, err := os.CreateTemp(dir, "cover-*.jpg")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer os.Remove(tmpPath)
+
+	seekSec := 0.0
+	if durationMS > 2000 {
+		seekSec = math.Min(1.0, float64(durationMS)/2000.0)
+	}
+	if err := runCoverExtract(ctx, videoPath, tmpPath, seekSec); err != nil {
+		if seekSec > 0 {
+			if fallbackErr := runCoverExtract(ctx, videoPath, tmpPath, 0); fallbackErr != nil {
+				return "", fallbackErr
+			}
+		} else {
+			return "", err
+		}
+	}
+	if err := os.Rename(tmpPath, coverPath); err != nil {
+		if info, statErr := os.Stat(coverPath); statErr == nil && info.Size() > 0 {
+			return coverPath, nil
+		}
+		return "", err
+	}
+	return coverPath, nil
+}
+
+func runCoverExtract(ctx context.Context, videoPath, outPath string, seekSec float64) error {
+	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	args := []string{"-hide_banner", "-loglevel", "error", "-y"}
+	if seekSec > 0 {
+		args = append(args, "-ss", fmt.Sprintf("%.2f", seekSec))
+	}
+	args = append(args, "-i", videoPath, "-vf", "scale=640:-2", "-frames:v", "1", "-q:v", "4", outPath)
+	if err := exec.CommandContext(runCtx, "ffmpeg", args...).Run(); err != nil {
+		return err
+	}
+	info, err := os.Stat(outPath)
+	if err != nil || info.Size() == 0 {
+		return fmt.Errorf("empty cover output")
+	}
+	return nil
 }

@@ -12,4 +12,5 @@ type RoomDetail struct {
 	StartAt       *time.Time `json:"start_at" mapstructure:"start_at"`
 	LikeCount     int64      `json:"like_count" gorm:"column:like_count"`
 	PlayURL       string     `json:"play_url" mapstructure:"play_url"` // hls播放地址，详情接口返回
+	CoverURL      string     `json:"cover_url"`
 }

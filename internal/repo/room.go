@@ -53,6 +53,10 @@ func UpdateRoom(ctx context.Context, roomID uint64, roomTitle string) error {
 	}
 }
 
+func UpdateRoomCoverURL(ctx context.Context, roomID uint64, coverURL string) error {
+	return dao.SC.Db.WithContext(ctx).Model(&model.Room{}).Where("room_id = ?", roomID).Update("cover_url", coverURL).Error
+}
+
 func SelectRooms(ctx context.Context, room *model.Room) ([]model.Room, error) {
 
 	rooms, err := gorm.G[model.Room](dao.SC.Db).Where("room_title LIKE ?", "%"+room.RoomTitle+"%").Find(ctx)
@@ -174,7 +178,7 @@ func orderRoomsByHotRanking(
 
 func selectNewestActiveRooms(ctx context.Context, limit int) ([]model.HotRoomDTO, error) {
 	sql := `
-		SELECT room.room_id, room.room_title, room.owner_id, u.user_name as owner_username, room.like_count, room.play_url
+		SELECT room.room_id, room.room_title, room.owner_id, u.user_name as owner_username, room.like_count, room.play_url, room.cover_url
 		FROM rooms room
 		LEFT JOIN users u ON  u.user_id= room.owner_id
 		WHERE room.status = ?
@@ -193,7 +197,7 @@ func SelectActiveRoomDTOsByIDs(ctx context.Context, roomIDs []uint64) ([]model.H
 		return nil, nil
 	}
 	sql := `
-		SELECT room.room_id, room.room_title, room.owner_id, u.user_name as owner_username, room.like_count, room.play_url
+		SELECT room.room_id, room.room_title, room.owner_id, u.user_name as owner_username, room.like_count, room.play_url, room.cover_url
 		FROM rooms room
 		LEFT JOIN users u ON u.user_id = room.owner_id
 		WHERE room.status = ? AND room.room_id IN ?
@@ -206,7 +210,7 @@ func SelectActiveRoomDTOsByIDs(ctx context.Context, roomIDs []uint64) ([]model.H
 }
 
 func SelectRoomDetail(ctx context.Context, roomID uint64) (model.RoomDetail, error) {
-	sql := `SELECT room.room_id, room.room_title, room.owner_id, room.start_at, room.status, u.user_name as owner_username, room.like_count, room.play_url, room.live_session_id
+	sql := `SELECT room.room_id, room.room_title, room.owner_id, room.start_at, room.status, u.user_name as owner_username, room.like_count, room.play_url, room.cover_url, room.live_session_id
 			FROM rooms room
 			LEFT JOIN users u ON  u.user_id= room.owner_id
 			WHERE room.room_id = ?

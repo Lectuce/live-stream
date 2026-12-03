@@ -882,6 +882,7 @@ export function VideoPlayer({
                         alt=""
                         fill
                         sizes="128px"
+                        unoptimized
                         className="object-cover"
                       />
                     ) : (

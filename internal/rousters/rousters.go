@@ -55,6 +55,8 @@ func SetUpRousters(r *gin.Engine, hub *ws.Hub) {
 			rooms.GET("/:room_id", func(c *gin.Context) {
 				handler.GetRoomDetail(c)
 			})
+			rooms.GET("/:room_id/cover", handler.ServeRoomCover)
+			rooms.HEAD("/:room_id/cover", handler.ServeRoomCover)
 			// 弹幕历史
 			rooms.GET("/:room_id/messages", func(c *gin.Context) {
 				handler.GetDanmaHistory(c)
@@ -68,6 +70,8 @@ func SetUpRousters(r *gin.Engine, hub *ws.Hub) {
 				rooms.PATCH("/:room_id", func(c *gin.Context) {
 					handler.UpdateRoom(c)
 				})
+				rooms.POST("/:room_id/cover", handler.UploadRoomCover)
+				rooms.DELETE("/:room_id/cover", handler.DeleteRoomCover)
 				rooms.POST("/:room_id/start", func(c *gin.Context) {
 					handler.StartRoom(c)
 				})
@@ -91,6 +95,8 @@ func SetUpRousters(r *gin.Engine, hub *ws.Hub) {
 		users.GET("/:user_id", handler.GetPublicUser)
 		users.GET("/:user_id/videos", handler.ListPublicAuthorVideos)
 		users.GET("/:user_id/posts", handler.ListAuthorPosts)
+		users.GET("/:user_id/followers", handler.ListUserFollowers)
+		users.GET("/:user_id/following", handler.ListUserFollowing)
 		users.GET("/:user_id/follow", middleware.Auth, handler.UserFollow)
 		users.PUT("/:user_id/follow", middleware.Auth, middleware.CommunityLimit("follow"), handler.UserFollow)
 		users.DELETE("/:user_id/follow", middleware.Auth, middleware.CommunityLimit("follow"), handler.UserFollow)
@@ -178,6 +184,10 @@ func SetUpRousters(r *gin.Engine, hub *ws.Hub) {
 			videos.DELETE("/:video_id/comments/:comment_id", middleware.Auth, handler.DeleteVideoComment)
 			videos.GET("/:video_id/media", handler.ServeVideoMedia)
 			videos.HEAD("/:video_id/media", handler.ServeVideoMedia)
+			videos.GET("/:video_id/cover", middleware.OptionalAuth, handler.ServeVideoCover)
+			videos.HEAD("/:video_id/cover", middleware.OptionalAuth, handler.ServeVideoCover)
+			videos.POST("/:video_id/cover", middleware.Auth, handler.UploadVideoCover)
+			videos.DELETE("/:video_id/cover", middleware.Auth, handler.DeleteVideoCover)
 
 			videos.POST("", middleware.Auth, handler.CreateVideo)
 			videos.POST("/:video_id/upload", middleware.Auth, handler.UploadVideo)

@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
 	"strconv"
 
 	"live-stream/internal/middleware"
+	"live-stream/internal/model"
 	"live-stream/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -95,4 +97,29 @@ func UserFollow(c *gin.Context) {
 		return
 	}
 	c.JSON(200, gin.H{"data": state, "message": "success"})
+}
+
+func listFollowUsers(c *gin.Context, fetch func(context.Context, uint64, uint64, int) (*model.FollowUserPage, error)) {
+	id, ok := parsePublicUserID(c)
+	if !ok {
+		return
+	}
+	cursor, limit, ok := parseVideoPage(c)
+	if !ok {
+		return
+	}
+	page, err := fetch(c.Request.Context(), id, cursor, limit)
+	if err != nil {
+		userFollowError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"data": page, "message": "success"})
+}
+
+func ListUserFollowers(c *gin.Context) {
+	listFollowUsers(c, service.ListUserFollowers)
+}
+
+func ListUserFollowing(c *gin.Context) {
+	listFollowUsers(c, service.ListUserFollowing)
 }

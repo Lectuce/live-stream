@@ -42,6 +42,8 @@ func followTestRouter(actor uint64) *gin.Engine {
 		r.Use(func(c *gin.Context) { c.Set("user_id", actor); c.Next() })
 	}
 	r.GET("/users/:user_id", GetPublicUser)
+	r.GET("/users/:user_id/followers", ListUserFollowers)
+	r.GET("/users/:user_id/following", ListUserFollowing)
 	r.GET("/users/:user_id/follow", UserFollow)
 	r.PUT("/users/:user_id/follow", UserFollow)
 	r.DELETE("/users/:user_id/follow", UserFollow)
@@ -148,5 +150,32 @@ func TestPublicProfileExcludesPrivateFields(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), `"user_id":"2"`) || !strings.Contains(w.Body.String(), `"video_count":5`) {
 		t.Fatal(w.Body.String())
+	}
+}
+
+func TestListUserFollowersAndFollowing(t *testing.T) {
+	mock := followTestDB(t)
+	mock.ExpectQuery("SELECT user_id, user_name, avatar_url, bio FROM `users`").
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "user_name", "avatar_url", "bio"}).AddRow(2, "author", "", "bio"))
+	mock.ExpectQuery("SELECT uf.id AS cursor_id, u.user_id, u.user_name, u.avatar_url, u.bio FROM user_follows uf JOIN users u ON u.user_id = uf.follower_id WHERE uf.followee_id = \\?").
+		WithArgs(uint64(2), 21).
+		WillReturnRows(sqlmock.NewRows([]string{"cursor_id", "user_id", "user_name", "avatar_url", "bio"}).AddRow(10, 7, "fan7", "", "hi"))
+
+	w := httptest.NewRecorder()
+	followTestRouter(0).ServeHTTP(w, httptest.NewRequest("GET", "/users/2/followers", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"user_name":"fan7"`) {
+		t.Fatalf("followers unexpected: %d %s", w.Code, w.Body.String())
+	}
+
+	mock.ExpectQuery("SELECT user_id, user_name, avatar_url, bio FROM `users`").
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "user_name", "avatar_url", "bio"}).AddRow(2, "author", "", "bio"))
+	mock.ExpectQuery("SELECT uf.id AS cursor_id, u.user_id, u.user_name, u.avatar_url, u.bio FROM user_follows uf JOIN users u ON u.user_id = uf.followee_id WHERE uf.follower_id = \\?").
+		WithArgs(uint64(2), 21).
+		WillReturnRows(sqlmock.NewRows([]string{"cursor_id", "user_id", "user_name", "avatar_url", "bio"}).AddRow(11, 9, "creator9", "", "vlog"))
+
+	w2 := httptest.NewRecorder()
+	followTestRouter(0).ServeHTTP(w2, httptest.NewRequest("GET", "/users/2/following", nil))
+	if w2.Code != 200 || !strings.Contains(w2.Body.String(), `"user_name":"creator9"`) {
+		t.Fatalf("following unexpected: %d %s", w2.Code, w2.Body.String())
 	}
 }

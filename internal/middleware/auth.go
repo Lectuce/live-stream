@@ -26,6 +26,15 @@ func Auth(c *gin.Context) {
 	c.Next()
 }
 
+func OptionalAuth(c *gin.Context) {
+	if token, err := c.Cookie("sid"); err == nil {
+		if uid, err := auth.GetSessionByToken(c.Request.Context(), token); err == nil && uid != 0 {
+			c.Set("user_id", uid)
+		}
+	}
+	c.Next()
+}
+
 func GetUserID(c *gin.Context) (uint64, bool) {
 	val, ok := c.Get("user_id")
 	if !ok {

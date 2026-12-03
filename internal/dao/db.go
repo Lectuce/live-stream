@@ -83,6 +83,9 @@ func Initdb() {
 	if err := migrateAIReviewJobIndex(db); err != nil {
 		panic(fmt.Errorf("Database ai review job index migration failed: %w", err))
 	}
+	if err := migrateVideoCoverURLs(db); err != nil {
+		panic(fmt.Errorf("Database video cover backfill failed: %w", err))
+	}
 	if err := db.AutoMigrate(&model.Post{}, &model.PostImage{}, &model.FeedEvent{}, &model.OutboxEvent{}, &model.FeedDeadLetter{}); err != nil {
 		panic(fmt.Errorf("Database community migration failed: %w", err))
 	}

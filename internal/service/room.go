@@ -52,11 +52,19 @@ func ListRooms(c context.Context) ([]model.HotRoomDTO, error) {
 		log.Printf("list rooms failed: %v", err)
 		return nil, err
 	}
+	for i := range rooms {
+		rooms[i].CoverURL = DefaultRoomCoverURL(rooms[i].RoomID, rooms[i].CoverURL, rooms[i].PlayURL, 1)
+	}
 	return rooms, nil
 }
 
 func GetRoomByOwnerID(ctx context.Context, ownerID uint64) (*model.Room, error) {
-	return repo.SelectRoomByOwnerID(ctx, ownerID)
+	room, err := repo.SelectRoomByOwnerID(ctx, ownerID)
+	if err != nil || room == nil {
+		return room, err
+	}
+	room.CoverURL = DefaultRoomCoverURL(room.RoomID, room.CoverURL, room.PlayURL, room.Status)
+	return room, nil
 }
 
 func RoomDetail(c context.Context, roomID uint64) (*model.RoomDetail, error) {
@@ -65,6 +73,7 @@ func RoomDetail(c context.Context, roomID uint64) (*model.RoomDetail, error) {
 		log.Printf("room detail failed: %v", err)
 		return nil, err
 	}
+	detail.CoverURL = DefaultRoomCoverURL(detail.RoomID, detail.CoverURL, detail.PlayURL, detail.Status)
 	return &detail, nil
 }
 

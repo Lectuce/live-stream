@@ -38,6 +38,17 @@ export interface PublicUser {
   video_count: number;
 }
 export interface FollowState { following: boolean; follower_count: number; }
+export interface FollowUserItem {
+  user_id: string;
+  user_name: string;
+  avatar_url: string;
+  bio: string;
+}
+export interface FollowUserPage {
+  items: FollowUserItem[];
+  next_cursor: string;
+  has_more: boolean;
+}
 
 export interface User {
   role: 'user' | 'admin';
@@ -65,6 +76,7 @@ export interface Room {
   hot_score?: number;
   praise_count?: number;
   play_url?: string;
+  cover_url?: string;
 }
 
 export interface DanmakuMessage {
@@ -101,6 +113,7 @@ export interface Video {
   title: string;
   description: string;
   play_url: string;
+  cover_url?: string;
   duration_ms: number;
   process_status: string;
   publish_status: string;

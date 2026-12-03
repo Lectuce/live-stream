@@ -57,3 +57,27 @@ func SetFollow(ctx context.Context, actorID, targetID uint64, follow bool) (*mod
 	}
 	return repo.SelectFollowState(ctx, actorID, targetID)
 }
+
+func listFollowUsers(ctx context.Context, targetID, beforeCursorID uint64, limit int, fetch func(context.Context, uint64, uint64, int) ([]model.FollowUserItem, error)) (*model.FollowUserPage, error) {
+	if _, err := repo.SelectPublicUser(ctx, targetID); err != nil {
+		return nil, err
+	}
+	rows, err := fetch(ctx, targetID, beforeCursorID, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	page := &model.FollowUserPage{Items: rows, HasMore: len(rows) > limit}
+	if page.HasMore {
+		page.Items = rows[:limit]
+		page.NextCursor = strconv.FormatUint(page.Items[limit-1].CursorID, 10)
+	}
+	return page, nil
+}
+
+func ListUserFollowers(ctx context.Context, targetID, beforeCursorID uint64, limit int) (*model.FollowUserPage, error) {
+	return listFollowUsers(ctx, targetID, beforeCursorID, limit, repo.SelectUserFollowers)
+}
+
+func ListUserFollowing(ctx context.Context, targetID, beforeCursorID uint64, limit int) (*model.FollowUserPage, error) {
+	return listFollowUsers(ctx, targetID, beforeCursorID, limit, repo.SelectUserFollowing)
+}

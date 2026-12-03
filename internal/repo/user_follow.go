@@ -79,3 +79,24 @@ func SelectFollowState(ctx context.Context, followerID, followeeID uint64) (*mod
 		followerID, followeeID, followeeID).Scan(&state).Error
 	return &state, err
 }
+
+func selectFollowUsers(ctx context.Context, filterCol, joinCol string, targetID, beforeCursorID uint64, limit int) ([]model.FollowUserItem, error) {
+	items := make([]model.FollowUserItem, 0)
+	query := dao.SC.Db.WithContext(ctx).Table("user_follows uf").
+		Select("uf.id AS cursor_id, u.user_id, u.user_name, u.avatar_url, u.bio").
+		Joins("JOIN users u ON u.user_id = uf."+joinCol).
+		Where("uf."+filterCol+" = ?", targetID)
+	if beforeCursorID > 0 {
+		query = query.Where("uf.id < ?", beforeCursorID)
+	}
+	err := query.Order("uf.id DESC").Limit(limit).Scan(&items).Error
+	return items, err
+}
+
+func SelectUserFollowers(ctx context.Context, targetID, beforeCursorID uint64, limit int) ([]model.FollowUserItem, error) {
+	return selectFollowUsers(ctx, "followee_id", "follower_id", targetID, beforeCursorID, limit)
+}
+
+func SelectUserFollowing(ctx context.Context, targetID, beforeCursorID uint64, limit int) ([]model.FollowUserItem, error) {
+	return selectFollowUsers(ctx, "follower_id", "followee_id", targetID, beforeCursorID, limit)
+}

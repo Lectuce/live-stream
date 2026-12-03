@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { VideoManageActions } from '@/components/video-manage-actions';
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, CircleHelp, FileVideo, Film, Info, LoaderCircle, RefreshCw, Send, UploadCloud } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, CircleHelp, FileVideo, Film, Image as ImageIcon, Info, LoaderCircle, RefreshCw, RotateCcw, Send, UploadCloud } from 'lucide-react';
 import { CreatorAccess, CreatorShell } from '@/components/creator-shell';
 import { VideoStatusBadge, videoDuration } from '@/components/creator-video-ui';
 import { useAuth } from '@/components/auth-provider';
@@ -21,6 +22,10 @@ function SubmissionForm({ apiBase, initial }: { apiBase: string; initial: OwnerV
   const [category, setCategory] = useState(initial?.category || 'general');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState('');
+  const [coverMode, setCoverMode] = useState<'frame' | 'custom'>('frame');
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverPreview, setCoverPreview] = useState('');
+  const [failedCoverUrl, setFailedCoverUrl] = useState('');
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -49,6 +54,71 @@ function SubmissionForm({ apiBase, initial }: { apiBase: string; initial: OwnerV
   useEffect(() => {
     if (preview) return () => URL.revokeObjectURL(preview);
   }, [preview]);
+
+  useEffect(() => {
+    if (coverPreview) return () => URL.revokeObjectURL(coverPreview);
+  }, [coverPreview]);
+
+  function isValidCoverFile(next: File) {
+    const validType = next.type === 'image/jpeg' || next.type === 'image/png' || /\.(jpe?g|png)$/i.test(next.name);
+    return validType && next.size > 0 && next.size <= 2 * 1024 * 1024;
+  }
+
+  async function chooseCoverFile(next: File | null) {
+    if (!next) return;
+    if (!isValidCoverFile(next)) {
+      setError('封面请上传非空且不超过 2 MiB 的 JPEG 或 PNG 图片');
+      return;
+    }
+    setError('');
+    setCoverMode('custom');
+    if (!video) {
+      setCoverFile(next);
+      setCoverPreview(URL.createObjectURL(next));
+      return;
+    }
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setMessage('正在上传自定义封面…');
+    try {
+      const result = await api.uploadVideoCover(apiBase, video.video_id, next);
+      if (active.current) {
+        setVideo(result.data);
+        setCoverFile(null);
+        setCoverPreview('');
+        setMessage('自定义封面已更新');
+      }
+    } catch (err) {
+      if (active.current) setError(err instanceof Error ? err.message : '封面上传失败');
+    } finally {
+      inFlight.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
+
+  async function switchToFrameCover() {
+    setCoverMode('frame');
+    setCoverFile(null);
+    setCoverPreview('');
+    if (!video || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    setMessage('正在切换为视频自动抽帧封面…');
+    try {
+      const result = await api.resetVideoCover(apiBase, video.video_id);
+      if (active.current) {
+        setVideo(result.data);
+        setMessage(result.data.has_media ? '已切换为视频抽帧封面' : '已设为默认视频抽帧，上传视频后将自动生成封面');
+      }
+    } catch (err) {
+      if (active.current) setError(err instanceof Error ? err.message : '切换封面失败');
+    } finally {
+      inFlight.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
 
   function chooseFile(next: File | null) {
     if (!next) return;
@@ -88,10 +158,26 @@ function SubmissionForm({ apiBase, initial }: { apiBase: string; initial: OwnerV
       const result = await api.uploadVideo(apiBase, draft.video_id, file);
       if (!active.current) return;
       // Upload returns only state and media metadata, not title/description.
-      setVideo({ ...draft, process_status: result.data.process_status, audit_status: result.data.audit_status,
+      let nextVideo: OwnerVideo = { ...draft, process_status: result.data.process_status, audit_status: result.data.audit_status,
         publish_status: result.data.publish_status, duration_ms: result.data.duration_ms,
-        play_url: result.data.play_url, has_media: true, audit_reason: '' });
-      setMessage('上传完成');
+        play_url: result.data.play_url, cover_url: result.data.cover_url || draft.cover_url, has_media: true, audit_reason: '' };
+      setVideo(nextVideo);
+      if (coverMode === 'custom' && coverFile) {
+        try {
+          setMessage('正在上传自定义封面…');
+          const coverResult = await api.uploadVideoCover(apiBase, draft.video_id, coverFile);
+          if (!active.current) return;
+          nextVideo = { ...nextVideo, cover_url: coverResult.data.cover_url };
+          setVideo(nextVideo);
+          setCoverFile(null);
+          setCoverPreview('');
+        } catch (coverErr) {
+          if (active.current) {
+            setError(`视频已上传，但自定义封面上传失败：${coverErr instanceof Error ? coverErr.message : '未知错误'}，当前已回退为默认抽帧封面`);
+          }
+        }
+      }
+      if (active.current) setMessage('上传完成');
     } catch (err) {
       if (active.current) {
         setError(err instanceof Error ? err.message : '上传失败');
@@ -126,6 +212,8 @@ function SubmissionForm({ apiBase, initial }: { apiBase: string; initial: OwnerV
 
   const canUpload = !video || (video.publish_status === 'draft' && !video.has_media);
   const hasFile = !!video?.has_media || !!file;
+  const coverSrc = coverPreview || video?.cover_url || '';
+  const showCoverPreview = !!coverSrc && failedCoverUrl !== coverSrc;
   return <form onSubmit={(event) => void upload(event)} className="mt-7">
     <ol aria-label="投稿进度" className="mb-7 flex items-center gap-2 sm:gap-4">
       {['选择视频', '填写信息', '审核与发布'].map((step, index) => {
@@ -148,6 +236,28 @@ function SubmissionForm({ apiBase, initial }: { apiBase: string; initial: OwnerV
               <div className="flex items-center gap-3 p-4"><FileVideo className="size-5 shrink-0 text-[#ff786c]" /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{file.name}</p><p className="mt-1 text-xs text-white/35">{(file.size / 1024 / 1024).toFixed(1)} MiB · 本地预览，尚未上传</p></div><label className={`relative shrink-0 cursor-pointer text-xs text-white/60 hover:text-white ${busy ? 'pointer-events-none opacity-40' : ''}`}>更换文件<input type="file" aria-label="更换视频文件" accept=".mp4,video/mp4" disabled={busy} onChange={event => { chooseFile(event.target.files?.[0] ?? null); event.target.value = ''; }} className="absolute inset-0 w-full cursor-pointer opacity-0" /></label></div>
             </div> : <div className="flex flex-col items-center gap-4 rounded-xl border border-emerald-400/10 bg-emerald-400/[.035] px-5 py-8 text-center sm:flex-row sm:text-left"><div className="grid size-14 shrink-0 place-items-center rounded-xl bg-emerald-400/10 text-emerald-300"><CheckCircle2 className="size-7" strokeWidth={1.5} /></div><div><h3 className="text-sm font-semibold">视频文件已保存</h3><p className="mt-2 text-xs text-white/40">{video?.duration_ms ? `时长 ${videoDuration(video.duration_ms)} · ` : ''}无需重复上传，可以继续查看投稿状态。</p></div></div>}
             <p className="mt-4 flex items-start gap-2 text-[11px] leading-5 text-white/35"><Info className="mt-0.5 size-3.5 shrink-0" />支持 H.264 视频与 AAC 音频，最高 1080p、最长 1 小时。</p>
+          </div>
+        </section>
+        <section className="creator-panel overflow-hidden">
+          <div className="flex items-center justify-between border-b border-white/8 px-5 py-4 sm:px-6"><h2 className="flex items-center gap-2.5 text-sm font-semibold"><ImageIcon className="size-4 text-[#ff786c]" />视频封面</h2><span className="text-[10px] tracking-wider text-white/30">JPEG / PNG · MAX 2 MiB</span></div>
+          <div className="space-y-4 p-5 sm:p-6">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" disabled={busy} onClick={() => void switchToFrameCover()} className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${coverMode === 'frame' ? 'border-[#ff4d3d]/50 bg-[#ff4d3d]/15 text-[#ff8b80]' : 'border-white/10 bg-white/[.03] text-white/60 hover:text-white'}`}>默认视频抽帧</button>
+              <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${coverMode === 'custom' ? 'border-[#ff4d3d]/50 bg-[#ff4d3d]/15 text-[#ff8b80]' : 'border-white/10 bg-white/[.03] text-white/60 hover:text-white'} ${busy ? 'pointer-events-none opacity-40' : ''}`}>
+                <UploadCloud className="size-3.5" />{video?.cover_url || coverPreview ? '上传自定义封面' : '自定义封面'}
+                <input type="file" aria-label="选择自定义视频封面" accept="image/jpeg,image/png" disabled={busy} onChange={event => { void chooseCoverFile(event.target.files?.[0] ?? null); event.target.value = ''; }} className="sr-only" />
+              </label>
+              {video && <button type="button" disabled={busy} onClick={() => void switchToFrameCover()} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-white/45 transition hover:text-white disabled:opacity-40"><RotateCcw className="size-3.5" />恢复抽帧</button>}
+            </div>
+            {showCoverPreview ? <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="relative aspect-video w-full max-w-60 overflow-hidden rounded-lg border border-white/10 bg-black">
+                <Image unoptimized fill src={coverSrc} alt="视频封面预览" className="object-cover" sizes="240px" onError={() => setFailedCoverUrl(coverSrc)} />
+              </div>
+              <div className="text-xs leading-6 text-white/45">
+                <p className="font-medium text-white/75">{coverPreview ? '已选自定义封面' : coverMode === 'custom' ? '当前为自定义封面' : '当前封面预览'}</p>
+                <p>{coverPreview && !video ? '将在上传视频时一并保存；若未上传自定义封面则自动从视频抽帧。' : '未上传自定义封面时，系统会在转码完成后自动抽取视频画面作为封面。'}</p>
+              </div>
+            </div> : <p className="text-xs leading-6 text-white/40">默认会在上传视频后自动从视频画面抽帧生成封面；你也可以随时上传自定义的 JPEG 或 PNG 封面图片（≤ 2 MiB）。</p>}
           </div>
         </section>
         <section className="creator-panel overflow-hidden">

@@ -85,3 +85,15 @@ func migrateAIReviewJobIndex(db *gorm.DB) error {
 	}
 	return nil
 }
+
+// migrateVideoCoverURLs populates default cover URLs for existing ready videos
+// uploaded before automatic cover extraction was added.
+func migrateVideoCoverURLs(db *gorm.DB) error {
+	if err := db.Exec(`UPDATE videos
+		SET cover_url = CONCAT('/api/v1/videos/', video_id, '/cover')
+		WHERE deleted_at IS NULL AND process_status = 'ready' AND media_file <> ''
+		AND (cover_url = '' OR cover_url IS NULL)`).Error; err != nil {
+		return fmt.Errorf("backfill video cover urls: %w", err)
+	}
+	return nil
+}

@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -50,11 +51,27 @@ func SoftDeleteOwnerVideo(ctx context.Context, id, ownerID uint64) (int64, error
 	return result.RowsAffected, result.Error
 }
 
+func UpdateVideoCoverURL(ctx context.Context, id, ownerID uint64, coverURL string) (*model.Video, error) {
+	var video model.Video
+	err := dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("video_id = ? AND owner_id = ?", id, ownerID).First(&video).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&video).Update("cover_url", coverURL).Error; err != nil {
+			return err
+		}
+		video.CoverURL = coverURL
+		return nil
+	})
+	return &video, err
+}
+
 // AttachVideoMedia only updates an author's draft. A concurrent publish wins safely.
 func AttachVideoMedia(ctx context.Context, id, ownerID uint64, filename, playURL string, duration uint64, audit string) (int64, error) {
+	coverURL := fmt.Sprintf("/api/v1/videos/%d/cover", id)
 	result := dao.SC.Db.WithContext(ctx).Model(&model.Video{}).
 		Where("video_id = ? AND owner_id = ? AND publish_status = ? AND (media_file = '' OR media_file IS NULL)", id, ownerID, "draft").
-		Updates(map[string]any{"media_file": filename, "play_url": playURL, "duration_ms": duration, "process_status": "ready", "audit_status": audit,
+		Updates(map[string]any{"media_file": filename, "play_url": playURL, "cover_url": coverURL, "duration_ms": duration, "process_status": "ready", "audit_status": audit,
 			"content_version": gorm.Expr("content_version + 1"), "audit_reason": "", "submitted_at": time.Now()})
 	return result.RowsAffected, result.Error
 }
@@ -74,8 +91,9 @@ func AttachVideoMediaAndEnqueueAIReview(ctx context.Context, id, ownerID uint64,
 			return nil
 		}
 		nextVer := video.ContentVersion + 1
+		coverURL := fmt.Sprintf("/api/v1/videos/%d/cover", id)
 		if err := tx.Model(&video).Updates(map[string]any{
-			"media_file": filename, "play_url": playURL, "duration_ms": duration,
+			"media_file": filename, "play_url": playURL, "cover_url": coverURL, "duration_ms": duration,
 			"process_status": "ready", "audit_status": audit, "content_version": nextVer,
 			"audit_reason": "", "submitted_at": time.Now(),
 		}).Error; err != nil {

@@ -159,6 +159,9 @@ func GetHotLiveFeed(ctx context.Context, cursorText string, limit int) (*model.L
 			}
 			items = append(items, orderLiveFeedRooms(candidateIDs, rooms)...)
 		}
+		for i := range items {
+			items[i].CoverURL = DefaultRoomCoverURL(items[i].RoomID, items[i].CoverURL, items[i].PlayURL, 1)
+		}
 
 		hasMore := curOffset < len(roomIDs)
 		nextCursor := ""

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowUpRight, Heart, MessageCircle, Radio, Signal, Users } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -96,6 +97,9 @@ export function LiveFeedItem({
 
 
 
+  const [failedCoverUrl, setFailedCoverUrl] = useState('');
+  const displayRoom = currentRoom || room;
+  const showCover = !!displayRoom.cover_url && failedCoverUrl !== displayRoom.cover_url;
   const recentMessages = messages.slice(-6);
   const statusText = connection === 'open' ? '已连接' : connection === 'connecting' ? '连接中' : connection === 'error' ? '连接异常' : '未连接';
 
@@ -115,7 +119,7 @@ export function LiveFeedItem({
               <span className="rounded-full border border-white/10 bg-black/20 px-3 py-1.5 font-mono text-[11px] text-white/55">#{room.room_id}</span>
             </div>
             <div className="relative my-4 min-h-0 flex-1 overflow-hidden rounded-xl bg-black">
-              {active && (currentRoom || room).play_url ? <LivePlayer key={(currentRoom || room).play_url} src={(currentRoom || room).play_url!} muted /> : <div className="grid size-full place-content-center text-sm text-white/50">{active ? '主播暂未推流' : ''}</div>}
+              {active && displayRoom.play_url ? <LivePlayer key={displayRoom.play_url} src={displayRoom.play_url} muted /> : showCover ? <div className="relative size-full"><Image unoptimized fill src={displayRoom.cover_url!} alt={displayRoom.room_title} sizes="(max-width: 1024px) 100vw, 60vw" className="object-cover opacity-80" onError={() => setFailedCoverUrl(displayRoom.cover_url || '')} />{active && <div className="absolute inset-0 grid place-content-center bg-black/35 text-sm text-white/85">主播暂未推流</div>}</div> : <div className="grid size-full place-content-center text-sm text-white/50">{active ? '主播暂未推流' : ''}</div>}
             </div>
             <div className="relative flex shrink-0 flex-col gap-4 border-t border-white/10 pt-4 sm:flex-row sm:items-end sm:justify-between">
               <div className="min-w-0">

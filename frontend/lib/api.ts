@@ -78,6 +78,10 @@ export const api = {
     request<ApiEnvelope<PublicUser>>(base, `/api/v1/users/${encodeURIComponent(id)}`, { signal, cache: 'no-store' }),
   authorVideos: (base: string, id: string, cursor = '', signal?: AbortSignal) =>
     request<ApiEnvelope<VideoPage>>(base, `/api/v1/users/${encodeURIComponent(id)}/videos?${new URLSearchParams({ cursor, limit: '20' })}`, { signal, cache: 'no-store' }),
+  userFollowers: (base: string, id: string, cursor = '', signal?: AbortSignal) =>
+    request<ApiEnvelope<import('./types').FollowUserPage>>(base, `/api/v1/users/${encodeURIComponent(id)}/followers?${new URLSearchParams({ cursor, limit: '20' })}`, { signal, cache: 'no-store' }),
+  userFollowing: (base: string, id: string, cursor = '', signal?: AbortSignal) =>
+    request<ApiEnvelope<import('./types').FollowUserPage>>(base, `/api/v1/users/${encodeURIComponent(id)}/following?${new URLSearchParams({ cursor, limit: '20' })}`, { signal, cache: 'no-store' }),
   followState: (base: string, id: string, signal?: AbortSignal) =>
     request<ApiEnvelope<FollowState>>(base, `/api/v1/users/${encodeURIComponent(id)}/follow`, { signal, cache: 'no-store' }),
   setFollow: (base: string, id: string, follow: boolean, signal?: AbortSignal) =>
@@ -126,6 +130,17 @@ export const api = {
       method: 'POST', body, signal,
     });
   },
+  uploadVideoCover: (base: string, id: string, file: File, signal?: AbortSignal) => {
+    const body = new FormData();
+    body.append('file', file);
+    return request<ApiEnvelope<OwnerVideo>>(base, `/api/v1/videos/${encodeURIComponent(id)}/cover`, {
+      method: 'POST', body, signal,
+    });
+  },
+  resetVideoCover: (base: string, id: string, signal?: AbortSignal) =>
+    request<ApiEnvelope<OwnerVideo>>(base, `/api/v1/videos/${encodeURIComponent(id)}/cover`, {
+      method: 'DELETE', signal,
+    }),
   publishVideo: (base: string, id: string) =>
     request<{ message: string }>(base, `/api/v1/videos/${encodeURIComponent(id)}/publish`, {
       method: 'POST', body: '{}',
@@ -155,6 +170,13 @@ export const api = {
   logout: (base: string) => request<{ message: string }>(base, '/api/v1/auth/logout', { method: 'POST' }),
   createRoom: (base: string, title: string) => request<ApiEnvelope<Room>>(base, '/api/v1/rooms', { method: 'POST', body: JSON.stringify({ title }) }),
   updateRoom: (base: string, id: number, title: string) => request<ApiEnvelope<Room>>(base, `/api/v1/rooms/${id}`, { method: 'PATCH', body: JSON.stringify({ room_title: title }) }),
+  uploadRoomCover: (base: string, id: number, file: File, signal?: AbortSignal) => {
+    const body = new FormData();
+    body.append('file', file);
+    return request<ApiEnvelope<Room>>(base, `/api/v1/rooms/${id}/cover`, { method: 'POST', body, signal });
+  },
+  resetRoomCover: (base: string, id: number, signal?: AbortSignal) =>
+    request<ApiEnvelope<Room>>(base, `/api/v1/rooms/${id}/cover`, { method: 'DELETE', signal }),
   startRoom: (base: string, id: number, title: string) => request<ApiEnvelope<{session_id:string;status:string;server:string;stream_key:string;expires_at:string}>>(base, `/api/v1/rooms/${id}/start`, { method: 'POST', body: JSON.stringify({ room_title: title }) }),
   stopRoom: (base: string, id: number) => request<{ message: string }>(base, `/api/v1/rooms/${id}/stop`, { method: 'POST', body: '{}' }),
   history: (base: string, id: number, before = 0, limit = 50) => request<ApiEnvelope<HistoryPage>>(base, `/api/v1/rooms/${id}/messages?before_id=${before}&limit=${limit}`),

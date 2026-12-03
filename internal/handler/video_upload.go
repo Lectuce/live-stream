@@ -26,6 +26,7 @@ const defaultMaxVideoBytes int64 = 100 << 20
 var (
 	videoUploadOnce sync.Once
 	videoUploadSlot chan struct{}
+	coverImageSlot  = make(chan struct{}, 2)
 )
 
 func configuredMaxVideoBytes() int64 {
@@ -196,6 +197,99 @@ func ServeVideoMedia(c *gin.Context) {
 		return
 	}
 	serveStoredVideo(c, video)
+}
+
+func serveJPEGFile(c *gin.Context, path, cacheControl string) {
+	f, err := os.Open(path)
+	if err != nil {
+		c.Status(404)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		c.Status(404)
+		return
+	}
+	c.Header("Cache-Control", cacheControl)
+	c.Header("Content-Type", "image/jpeg")
+	c.Header("X-Content-Type-Options", "nosniff")
+	http.ServeContent(c.Writer, c.Request, filepath.Base(path), info.ModTime(), f)
+}
+
+func ServeVideoCover(c *gin.Context) {
+	id, ok := parseVideoID(c)
+	if !ok {
+		return
+	}
+	video, err := service.GetPublicVideo(c.Request.Context(), id)
+	if err != nil {
+		if uid, authed := middleware.GetUserID(c); authed {
+			if owned, ownErr := service.GetOwnerVideo(c.Request.Context(), id, uid); ownErr == nil && owned != nil {
+				v := owned.Video
+				video = &v
+				err = nil
+			}
+		}
+		if err != nil {
+			videoError(c, err)
+			return
+		}
+	}
+	coverPath, err := service.ResolveVideoCoverPath(c.Request.Context(), video)
+	if err != nil {
+		c.Status(404)
+		return
+	}
+	serveJPEGFile(c, coverPath, "public, max-age=3600")
+}
+
+func UploadVideoCover(c *gin.Context) {
+	if !trustedUploadOrigin(c) {
+		c.JSON(403, gin.H{"message": "上传来源不允许"})
+		return
+	}
+	uid, ok := middleware.GetUserID(c)
+	if !ok {
+		c.JSON(401, gin.H{"message": "未登录"})
+		return
+	}
+	id, ok := parseVideoID(c)
+	if !ok {
+		return
+	}
+	encoded, ok := readAndNormalizeUploadedImage(c, coverImageSlot)
+	if !ok {
+		return
+	}
+	video, err := service.SaveVideoCustomCover(c.Request.Context(), id, uid, encoded)
+	if err != nil {
+		videoError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"data": video, "message": "封面已更新"})
+}
+
+func DeleteVideoCover(c *gin.Context) {
+	if !trustedUploadOrigin(c) {
+		c.JSON(403, gin.H{"message": "操作来源不允许"})
+		return
+	}
+	uid, ok := middleware.GetUserID(c)
+	if !ok {
+		c.JSON(401, gin.H{"message": "未登录"})
+		return
+	}
+	id, ok := parseVideoID(c)
+	if !ok {
+		return
+	}
+	video, err := service.ResetVideoCoverToFrame(c.Request.Context(), id, uid)
+	if err != nil {
+		videoError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"data": video, "message": "已切换为视频抽帧封面"})
 }
 
 func serveStoredVideo(c *gin.Context, video *model.Video) {
