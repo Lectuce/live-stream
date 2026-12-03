@@ -139,6 +139,11 @@ const discoveryCache = new Map<
   string,
   { items: Array<VideoCardData & { token: string }>; next: string; more: boolean }
 >();
+let lastSettledSnapshot: {
+  items: Array<VideoCardData & { token: string }>;
+  next: string;
+  more: boolean;
+} | null = null;
 
 function DiscoveryGrid({
   mode,
@@ -150,13 +155,17 @@ function DiscoveryGrid({
   const { apiBase } = useAuth();
   const cacheKey = `${apiBase}:${mode}:${category}`;
   const cached = discoveryCache.get(cacheKey);
+  const initialSnapshot = cached ?? lastSettledSnapshot;
   const [items, setItems] = useState<Array<VideoCardData & { token: string }>>(
-    () => cached?.items ?? [],
+    () => initialSnapshot?.items ?? [],
+  );
+  const [settled, setSettled] = useState<boolean>(
+    () => initialSnapshot !== null,
   );
   const [cursor, setCursor] = useState('');
-  const [next, setNext] = useState(() => cached?.next ?? '');
-  const [more, setMore] = useState(() => cached?.more ?? false);
-  const [loading, setLoading] = useState(true);
+  const [next, setNext] = useState(() => initialSnapshot?.next ?? '');
+  const [more, setMore] = useState(() => initialSnapshot?.more ?? false);
+  const [loading, setLoading] = useState(() => cached === undefined);
   const [error, setError] = useState('');
   const [expired, setExpired] = useState(false);
   const [effectiveMode, setEffectiveMode] = useState(mode);
@@ -169,7 +178,7 @@ function DiscoveryGrid({
   if (prevCacheKey !== cacheKey) {
     setPrevCacheKey(cacheKey);
     const nextCached = discoveryCache.get(cacheKey);
-    setLoading(true);
+    setLoading(nextCached === undefined);
     setError('');
     setExpired(false);
     setEffectiveMode(mode);
@@ -179,6 +188,7 @@ function DiscoveryGrid({
       setItems(nextCached.items);
       setNext(nextCached.next);
       setMore(nextCached.more);
+      setSettled(true);
     }
   }
 
@@ -208,13 +218,16 @@ function DiscoveryGrid({
               ...nextPageItems.filter((v) => !seen.has(v.video_id)),
             ];
           }
-          discoveryCache.set(requestCacheKey, {
+          const snapshot = {
             items: merged,
             next: data.next_cursor,
             more: data.has_more,
-          });
+          };
+          discoveryCache.set(requestCacheKey, snapshot);
+          lastSettledSnapshot = snapshot;
           return merged;
         });
+        setSettled(true);
         setNext(data.next_cursor);
         setMore(data.has_more);
         // Keep the selected API mode until the next request, so a fallback does
@@ -286,11 +299,13 @@ function DiscoveryGrid({
           </button>
         </p>
       )}
-      <div className="mt-6 min-h-[280px] grid grid-cols-1 gap-x-5 gap-y-7 min-[460px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {items.map((item) => (
-          <DiscoveryCard key={item.video_id} item={item} token={item.token} />
-        ))}
-      </div>
+      {items.length > 0 && (
+        <div className="mt-6 grid grid-cols-1 gap-x-5 gap-y-7 min-[460px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {items.map((item) => (
+            <DiscoveryCard key={item.video_id} item={item} token={item.token} />
+          ))}
+        </div>
+      )}
       {error && (
         <div role="alert" className="mt-8 text-center text-red-300">
           <p>{error}</p>
@@ -299,7 +314,7 @@ function DiscoveryGrid({
           </button>
         </div>
       )}
-      {!loading && !error && !items.length && (
+      {settled && !error && !items.length && (
         <div className="creator-panel mt-8 p-12 text-center">
           <Film className="mx-auto mb-4 size-10 text-white/20" />
           <p className="text-white/55">这里还没有公开视频</p>
