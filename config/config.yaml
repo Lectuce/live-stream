@@ -128,7 +128,7 @@ server:
 
 # 视频多模态 AI 自动初审（使用 Anthropic Go SDK，未配置密钥或置信度不足时退回人工队列）。
 ai_review:
-  enabled: false
+  enabled: true
   model: "claude-sonnet-4-5"
   workers: 2
   max_frames: 6
