@@ -38,7 +38,7 @@ func MutateOwnerVideoWithAIReview(ctx context.Context, id, ownerID uint64, enque
 			return err
 		}
 		if enqueueAI && video.ProcessStatus == "ready" && video.AuditStatus == "pending" && video.PublishStatus == "draft" && video.MediaFile != "" {
-			return EnqueueVideoAIReviewTx(tx, video.VideoID, video.ContentVersion)
+			return EnqueueVideoAIReviewTx(tx, video.VideoID, video.ContentVersion, "edit", "", 0)
 		}
 		return nil
 	})
@@ -82,7 +82,7 @@ func AttachVideoMediaAndEnqueueAIReview(ctx context.Context, id, ownerID uint64,
 			return err
 		}
 		if audit == "pending" {
-			if err := EnqueueVideoAIReviewTx(tx, id, nextVer); err != nil {
+			if err := EnqueueVideoAIReviewTx(tx, id, nextVer, "upload", "", 0); err != nil {
 				return err
 			}
 		}

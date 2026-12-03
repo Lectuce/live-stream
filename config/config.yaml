@@ -126,10 +126,11 @@ server:
     - "http://localhost:3000"
     - "http://119.91.119.208:8081"
 
-# 视频多模态 AI 自动初审（使用 Anthropic Go SDK，未配置密钥或置信度不足时退回人工队列）。
+# 视频多模态 AI 自动初审与历史回扫（使用 Anthropic Go SDK，未配置密钥或置信度不足时退回人工队列）。
 ai_review:
   enabled: true
   model: "claude-sonnet-4-5"
+  rule_version: "v1"
   workers: 2
   max_frames: 6
   timeout_seconds: 30
@@ -137,6 +138,11 @@ ai_review:
   max_retries: 3
   pass_confidence: 0.90
   reject_confidence: 0.85
+  sweep_interval_seconds: 30
+  pending_after_seconds: 30
+  failed_retry_seconds: 300
+  rescan_published_enabled: false
+  new_author_review_count: 0
 
 # 只在短时定位测试中开启。容量压测应关闭，避免 JSONL 写盘影响结果。
 diagnostics:

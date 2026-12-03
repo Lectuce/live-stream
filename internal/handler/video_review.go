@@ -73,3 +73,29 @@ func ReviewVideo(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{"message": "审核结果已保存"})
 }
+
+func TriggerVideoAIRescan(c *gin.Context) {
+	pendingCount, pubCount, err := service.TriggerVideoAIRescan(c.Request.Context())
+	if err != nil {
+		videoError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{
+		"data":    gin.H{"pending_enqueued": pendingCount, "published_enqueued": pubCount},
+		"message": "已加入 AI 补审与存量回扫队列",
+	})
+}
+
+func ListAIReviewSamples(c *gin.Context) {
+	before, limit, ok := parseVideoPage(c)
+	if !ok {
+		return
+	}
+	overridesOnly := c.Query("overrides_only") == "1" || c.Query("overrides_only") == "true"
+	items, err := service.ListAIReviewSamples(c.Request.Context(), overridesOnly, before, limit)
+	if err != nil {
+		videoError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"data": gin.H{"items": items}, "message": "success"})
+}

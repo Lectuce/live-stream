@@ -65,7 +65,7 @@ function ReviewPanel({ base, id, onReviewed }: { base: string; id: string; onRev
         <div className="flex flex-wrap gap-3"><button type="button" disabled={busy || stale || !mediaReady} onClick={() => void submit('approved')} className="creator-primary"><CheckCircle2 className="size-4" />{busy ? '提交中…' : '审核通过'}</button><button type="button" disabled={busy || stale || !reason.trim()} onClick={() => void submit('rejected')} className="creator-secondary"><ShieldX className="size-4" />拒绝并反馈</button></div>
         <p className="text-xs text-white/35">请检查视频及文字内容后再决定。通过审核后，由作者自行发布。</p>
       </div> : <p className="rounded-lg bg-white/4 p-3 text-xs text-white/45">该稿件当前无需审核。内容变更后会重新进入待审核队列。</p>}
-      <div className="border-t border-white/8 pt-5"><h3 className="text-sm font-semibold">最近审核记录</h3>{!video.reviews.length ? <p className="mt-3 text-xs text-white/35">暂无审核记录</p> : <ul className="mt-3 space-y-3">{video.reviews.map(review => { const decisionLabel = review.decision === 'approved' ? '通过' : review.decision === 'needs_human' ? '转人工复审' : '拒绝'; const reviewerLabel = review.reviewer_type === 'ai' ? 'AI 机审' : review.reviewer_type === 'rule' ? '规则拦截' : `审核员 #${review.reviewer_id}`; return <li key={review.review_id} className="rounded-lg bg-white/[.025] p-3 text-xs"><div className="flex flex-wrap justify-between gap-2 text-white/60"><span>版本 {review.content_version} · {decisionLabel}</span><span>{videoDate(review.created_at)} · {reviewerLabel}</span></div>{review.reason && <p className="mt-2 whitespace-pre-wrap break-words leading-6 text-white/45">{review.reason}</p>}</li>; })}</ul>}</div>
+      <div className="border-t border-white/8 pt-5"><h3 className="text-sm font-semibold">最近审核记录</h3>{!video.reviews.length ? <p className="mt-3 text-xs text-white/35">暂无审核记录</p> : <ul className="mt-3 space-y-3">{video.reviews.map(review => { const decisionLabel = review.decision === 'approved' ? '通过' : review.decision === 'needs_human' ? '转人工复审' : '拒绝'; const reviewerLabel = review.reviewer_type === 'ai' ? 'AI 机审' : review.reviewer_type === 'rule' ? '规则拦截' : `审核员 #${review.reviewer_id}`; const sourceLabels: Record<string, string> = { upload: '投稿初审', edit: '编辑重审', sweep: '定时补审', report: '举报复审', rescan: '存量回扫', manual: '人工审核' }; const riskLabels: Record<string, string> = { high: '高风险', medium: '中风险', low: '低风险' }; const sourceLabel = review.trigger_source ? sourceLabels[review.trigger_source] ?? review.trigger_source : ''; const riskLabel = review.risk_level && review.reviewer_type !== 'human' ? riskLabels[review.risk_level] ?? review.risk_level : ''; return <li key={review.review_id} className="rounded-lg bg-white/[.025] p-3 text-xs"><div className="flex flex-wrap justify-between gap-2 text-white/60"><span>版本 {review.content_version} · {decisionLabel}{sourceLabel ? ` · ${sourceLabel}` : ''}{riskLabel ? `（${riskLabel}）` : ''}</span><span>{videoDate(review.created_at)} · {reviewerLabel}</span></div>{review.reason && <p className="mt-2 whitespace-pre-wrap break-words leading-6 text-white/45">{review.reason}</p>}</li>; })}</ul>}</div>
     </div>
   </section>;
 }
@@ -76,6 +76,7 @@ function ReviewWorkspace({ base }: { base: string }) {
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState('');
   const [notice, setNotice] = useState('');
+  const [rescanBusy, setRescanBusy] = useState(false);
   const [result, setResult] = useState<{ key: string; data?: ReviewPage; error?: string } | null>(null);
   const key = `${status}:${cursor}:${refresh}`;
   useEffect(() => {
@@ -88,8 +89,22 @@ function ReviewWorkspace({ base }: { base: string }) {
     return () => controller.abort();
   }, [base, status, cursor, key]);
   const current = result?.key === key ? result : null;
+  async function triggerRescan() {
+    if (rescanBusy) return;
+    setRescanBusy(true);
+    setNotice('');
+    try {
+      const res = await api.rescanVideos(base);
+      setNotice(`已入队：待审补审 ${res.data.pending_enqueued} 条，存量回扫 ${res.data.published_enqueued} 条`);
+      setRefresh(v => v + 1);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : '触发回扫失败');
+    } finally {
+      setRescanBusy(false);
+    }
+  }
   return <>
-    <div className="mt-7 flex flex-wrap items-center justify-between gap-3"><div className="flex gap-1 rounded-lg bg-white/5 p-1">{[['pending', '待审核'], ['approved', '已通过'], ['rejected', '已拒绝']].map(([value, label]) => <button type="button" key={value} onClick={() => { setStatus(value); setCursor(''); setSelected(''); setNotice(''); }} className={`rounded-md px-4 py-2 text-sm ${status === value ? 'bg-[#ff4d3d]/15 text-[#ff786c]' : 'text-white/45 hover:text-white'}`}>{label}</button>)}</div><button type="button" onClick={() => { setRefresh(v => v + 1); setNotice(''); }} className="creator-secondary"><RefreshCw className="size-4" />刷新</button></div>
+    <div className="mt-7 flex flex-wrap items-center justify-between gap-3"><div className="flex gap-1 rounded-lg bg-white/5 p-1">{[['pending', '待审核'], ['approved', '已通过'], ['rejected', '已拒绝']].map(([value, label]) => <button type="button" key={value} onClick={() => { setStatus(value); setCursor(''); setSelected(''); setNotice(''); }} className={`rounded-md px-4 py-2 text-sm ${status === value ? 'bg-[#ff4d3d]/15 text-[#ff786c]' : 'text-white/45 hover:text-white'}`}>{label}</button>)}</div><div className="flex flex-wrap gap-2"><button type="button" disabled={rescanBusy} onClick={() => void triggerRescan()} className="creator-secondary"><ShieldCheck className="size-4" />{rescanBusy ? '回扫入队中…' : 'AI 补审/存量回扫'}</button><button type="button" onClick={() => { setRefresh(v => v + 1); setNotice(''); }} className="creator-secondary"><RefreshCw className="size-4" />刷新</button></div></div>
     {notice && <output className="mt-4 block text-sm text-emerald-300">{notice}</output>}
     <div className="mt-5 grid items-start gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
       <section className="creator-panel overflow-hidden" aria-label="审核队列"><div className="border-b border-white/8 p-4 text-xs text-white/45">审核队列 · 本页 {current?.data?.items.length ?? '—'} 条</div>{!current ? <p className="p-8 text-sm text-white/40">正在加载…</p> : current.error ? <p role="alert" className="p-5 text-sm text-red-300">{current.error}</p> : <><div className="divide-y divide-white/6">{current.data?.items.map(video => <button key={video.video_id} type="button" onClick={() => setSelected(video.video_id)} aria-pressed={selected === video.video_id} className={`block w-full p-4 text-left transition hover:bg-white/5 ${selected === video.video_id ? 'border-l-2 border-[#ff4d3d] bg-[#ff4d3d]/5' : ''}`}><p className="line-clamp-2 break-words text-sm font-medium leading-6">{video.title}</p><p className="mt-2 text-xs text-white/40">{video.owner_username || `作者 #${video.owner_id}`} · 版本 {video.content_version}</p><p className="mt-2 text-[11px] text-white/25">提交 {videoDate(video.submitted_at || video.created_at)}</p></button>)}{current.data?.items.length === 0 && <div className="px-5 py-12 text-center"><ShieldCheck className="mx-auto mb-3 size-8 text-white/20" /><p className="text-sm text-white/45">当前没有此状态的稿件</p></div>}</div><div className="flex justify-between gap-2 border-t border-white/8 p-3"><button type="button" disabled={!cursor} onClick={() => { setCursor(''); setSelected(''); }} className="creator-secondary px-3 text-xs">第一页</button><button type="button" disabled={!current.data?.has_more} onClick={() => { setCursor(current.data?.next_cursor || ''); setSelected(''); }} className="creator-secondary px-3 text-xs">下一页<ChevronRight className="size-3" /></button></div></>}</section>

@@ -41,27 +41,47 @@ WHERE d.room_seq IS NULL OR d.room_seq = 0`
 	return nil
 }
 
-// migrateVideoReviewIndex upgrades the legacy 2-column unique index
-// (video_id, content_version) to (video_id, content_version, reviewer_type) so
-// both an AI pre-review/escalation record and a final human review can coexist
-// for the same draft version.
+// migrateVideoReviewIndex upgrades legacy video_reviews unique indexes to
+// (video_id, content_version, reviewer_type, trigger_source) so initial
+// AI/rule review, human review, report re-review, and rescans can coexist cleanly.
 func migrateVideoReviewIndex(db *gorm.DB) error {
-	var hasReviewerType int64
+	var hasTriggerSource int64
 	if err := db.Raw(`SELECT COUNT(*) FROM information_schema.STATISTICS
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'video_reviews'
-		AND INDEX_NAME = 'idx_video_review_version' AND COLUMN_NAME = 'reviewer_type'`).Scan(&hasReviewerType).Error; err != nil {
+		AND INDEX_NAME = 'idx_video_review_version' AND COLUMN_NAME = 'trigger_source'`).Scan(&hasTriggerSource).Error; err != nil {
 		return fmt.Errorf("inspect video_reviews index: %w", err)
 	}
-	if hasReviewerType > 0 {
-		return nil
-	}
-	if db.Migrator().HasIndex(&model.VideoReview{}, "idx_video_review_version") {
-		if err := db.Exec("DROP INDEX idx_video_review_version ON video_reviews").Error; err != nil {
-			return fmt.Errorf("drop legacy video_reviews index: %w", err)
+	if hasTriggerSource == 0 {
+		if db.Migrator().HasIndex(&model.VideoReview{}, "idx_video_review_version") {
+			if err := db.Exec("DROP INDEX idx_video_review_version ON video_reviews").Error; err != nil {
+				return fmt.Errorf("drop legacy video_reviews index: %w", err)
+			}
+		}
+		if err := db.Exec("CREATE UNIQUE INDEX idx_video_review_version ON video_reviews (video_id, content_version, reviewer_type, trigger_source)").Error; err != nil {
+			return fmt.Errorf("create upgraded video_reviews index: %w", err)
 		}
 	}
-	if err := db.Exec("CREATE UNIQUE INDEX idx_video_review_version ON video_reviews (video_id, content_version, reviewer_type)").Error; err != nil {
-		return fmt.Errorf("create upgraded video_reviews index: %w", err)
+	return nil
+}
+
+// migrateAIReviewJobIndex upgrades ai_review_jobs unique index to include trigger_source and rule_version.
+func migrateAIReviewJobIndex(db *gorm.DB) error {
+	var hasRuleVersion int64
+	if err := db.Raw(`SELECT COUNT(*) FROM information_schema.STATISTICS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ai_review_jobs'
+		AND INDEX_NAME = 'idx_ai_review_target_ver' AND COLUMN_NAME = 'rule_version'`).Scan(&hasRuleVersion).Error; err != nil {
+		return fmt.Errorf("inspect ai_review_jobs index: %w", err)
+	}
+	if hasRuleVersion > 0 {
+		return nil
+	}
+	if db.Migrator().HasIndex(&model.AIReviewJob{}, "idx_ai_review_target_ver") {
+		if err := db.Exec("DROP INDEX idx_ai_review_target_ver ON ai_review_jobs").Error; err != nil {
+			return fmt.Errorf("drop legacy ai_review_jobs index: %w", err)
+		}
+	}
+	if err := db.Exec("CREATE UNIQUE INDEX idx_ai_review_target_ver ON ai_review_jobs (target_type, target_id, content_version, trigger_source, rule_version)").Error; err != nil {
+		return fmt.Errorf("create upgraded ai_review_jobs index: %w", err)
 	}
 	return nil
 }

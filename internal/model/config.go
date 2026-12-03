@@ -12,18 +12,25 @@ type Config struct {
 }
 
 type AIReviewConfig struct {
-	Enabled          bool    `yaml:"enabled" mapstructure:"enabled"`
-	APIKey           string  `yaml:"api_key" mapstructure:"api_key"`
-	BaseURL          string  `yaml:"base_url" mapstructure:"base_url"`
-	Model            string  `yaml:"model" mapstructure:"model"`
-	FallbackModel    string  `yaml:"fallback_model" mapstructure:"fallback_model"`
-	Workers          int     `yaml:"workers" mapstructure:"workers"`
-	MaxFrames        int     `yaml:"max_frames" mapstructure:"max_frames"`
-	TimeoutSeconds   int     `yaml:"timeout_seconds" mapstructure:"timeout_seconds"`
-	PollMilliseconds int     `yaml:"poll_milliseconds" mapstructure:"poll_milliseconds"`
-	MaxRetries       int     `yaml:"max_retries" mapstructure:"max_retries"`
-	PassConfidence   float64 `yaml:"pass_confidence" mapstructure:"pass_confidence"`
-	RejectConfidence float64 `yaml:"reject_confidence" mapstructure:"reject_confidence"`
+	Enabled                bool     `yaml:"enabled" mapstructure:"enabled"`
+	APIKey                 string   `yaml:"api_key" mapstructure:"api_key"`
+	BaseURL                string   `yaml:"base_url" mapstructure:"base_url"`
+	Model                  string   `yaml:"model" mapstructure:"model"`
+	FallbackModel          string   `yaml:"fallback_model" mapstructure:"fallback_model"`
+	RuleVersion            string   `yaml:"rule_version" mapstructure:"rule_version"`
+	Workers                int      `yaml:"workers" mapstructure:"workers"`
+	MaxFrames              int      `yaml:"max_frames" mapstructure:"max_frames"`
+	TimeoutSeconds         int      `yaml:"timeout_seconds" mapstructure:"timeout_seconds"`
+	PollMilliseconds       int      `yaml:"poll_milliseconds" mapstructure:"poll_milliseconds"`
+	MaxRetries             int      `yaml:"max_retries" mapstructure:"max_retries"`
+	PassConfidence         float64  `yaml:"pass_confidence" mapstructure:"pass_confidence"`
+	RejectConfidence       float64  `yaml:"reject_confidence" mapstructure:"reject_confidence"`
+	SweepIntervalSeconds   int      `yaml:"sweep_interval_seconds" mapstructure:"sweep_interval_seconds"`
+	PendingAfterSeconds    int      `yaml:"pending_after_seconds" mapstructure:"pending_after_seconds"`
+	FailedRetrySeconds     int      `yaml:"failed_retry_seconds" mapstructure:"failed_retry_seconds"`
+	RescanPublishedEnabled bool     `yaml:"rescan_published_enabled" mapstructure:"rescan_published_enabled"`
+	SensitiveCategories    []string `yaml:"sensitive_categories" mapstructure:"sensitive_categories"`
+	NewAuthorReviewCount   int      `yaml:"new_author_review_count" mapstructure:"new_author_review_count"`
 }
 
 type DiagnosticsConfig struct {

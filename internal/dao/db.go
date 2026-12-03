@@ -74,11 +74,14 @@ func Initdb() {
 	if err := db.AutoMigrate(&model.WatchHistory{}, &model.WatchHistoryState{}); err != nil {
 		panic(fmt.Errorf("Database watch history migration failed: %w", err))
 	}
-	if err := db.AutoMigrate(&model.VideoReview{}, &model.AIReviewJob{}); err != nil {
+	if err := db.AutoMigrate(&model.VideoReview{}, &model.AIReviewJob{}, &model.AIReviewFeedbackSample{}); err != nil {
 		panic(fmt.Errorf("Database video review migration failed: %w", err))
 	}
 	if err := migrateVideoReviewIndex(db); err != nil {
 		panic(fmt.Errorf("Database video review index migration failed: %w", err))
+	}
+	if err := migrateAIReviewJobIndex(db); err != nil {
+		panic(fmt.Errorf("Database ai review job index migration failed: %w", err))
 	}
 	if err := db.AutoMigrate(&model.Post{}, &model.PostImage{}, &model.FeedEvent{}, &model.OutboxEvent{}, &model.FeedDeadLetter{}); err != nil {
 		panic(fmt.Errorf("Database community migration failed: %w", err))

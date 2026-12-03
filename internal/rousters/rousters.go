@@ -152,6 +152,8 @@ func SetUpRousters(r *gin.Engine, hub *ws.Hub) {
 		admin.GET("/comment-reports", handler.ListCommentReports)
 		admin.POST("/comment-reports/:report_id/resolve", handler.ResolveCommentReport)
 		admin.GET("/videos", handler.ListReviewVideos)
+		admin.GET("/videos/ai-samples", handler.ListAIReviewSamples)
+		admin.POST("/videos/rescan", handler.TriggerVideoAIRescan)
 		admin.GET("/videos/:video_id", handler.GetReviewVideo)
 		admin.GET("/videos/:video_id/media", handler.PreviewReviewVideo)
 		admin.HEAD("/videos/:video_id/media", handler.PreviewReviewVideo)

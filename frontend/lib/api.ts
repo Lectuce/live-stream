@@ -90,6 +90,10 @@ export const api = {
     request<{ message: string }>(base, `/api/v1/admin/videos/${encodeURIComponent(id)}/review`, {
       method: 'POST', body: JSON.stringify({ content_version: version, decision, reason }),
     }),
+  rescanVideos: (base: string) =>
+    request<ApiEnvelope<{ pending_enqueued: number; published_enqueued: number }>>(base, '/api/v1/admin/videos/rescan', {
+      method: 'POST',
+    }),
   editVideo: (base: string, id: string, title: string, description: string, category?: string) =>
     request<ApiEnvelope<OwnerVideo>>(base, `/api/v1/videos/${encodeURIComponent(id)}`, {
       method: 'PATCH', body: JSON.stringify({ title, description, category }),

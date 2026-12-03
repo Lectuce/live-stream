@@ -17,18 +17,23 @@ import (
 )
 
 type ReviewInput struct {
-	VideoID     uint64
-	Title       string
-	Description string
-	Category    string
-	DurationMS  uint64
-	Frames      [][]byte
+	VideoID         uint64
+	Title           string
+	Description     string
+	Category        string
+	DurationMS      uint64
+	Frames          [][]byte
+	TriggerSource   string
+	ReportReason    string
+	AuthorPublished int64
 }
 
 type ReviewResult struct {
-	Decision   string  `json:"decision"`
-	Confidence float64 `json:"confidence"`
-	Reason     string  `json:"reason"`
+	Decision   string   `json:"decision"`
+	RiskLevel  string   `json:"risk_level"`
+	Confidence float64  `json:"confidence"`
+	RiskTags   []string `json:"risk_tags,omitempty"`
+	Reason     string   `json:"reason"`
 }
 
 type VideoReviewer interface {
@@ -37,14 +42,14 @@ type VideoReviewer interface {
 
 var moderationSystemPrompt = []anthropic.TextBlockParam{
 	{
-		Text: `你是一个严格且公正的视频社区内容安全审核员。你需要结合视频抽帧画面、标题、分类和简介判断稿件是否合规。
-审核标准：
-1. 明显违规（色情低俗、暴力血腥、赌博诈骗、违法违禁、恶意广告引流等）判定为 "rejected"。
-2. 内容正常健康、无安全风险的合规投稿判定为 "approved"。
-3. 画面模糊、信息不足、疑似擦边难以确定时判定为 "uncertain"（将转交人工审核）。
+		Text: `你是一个严格且公正的视频社区内容安全审核员。你需要结合视频抽帧画面、标题、分类、简介及触发来源判断稿件风险等级并给出处置建议。
+分级审核标准：
+1. 明显违规（色情低俗、暴力血腥、赌博诈骗、违法违禁、恶意广告引流等）：decision="rejected"，risk_level="high"。
+2. 画面模糊、信息不足、疑似擦边、争议敏感题材或举报复审难以确认：decision="uncertain"，risk_level="medium"（将转交人工专审通道）。
+3. 内容正常健康、无安全风险的合规投稿：decision="approved"，risk_level="low"。
 
 你必须只输出一个合法 JSON 对象，不要包含 Markdown 代码块或任何额外说明，格式如下：
-{"decision":"approved|rejected|uncertain","confidence":0.95,"reason":"简明中文审核理由"}`,
+{"decision":"approved|rejected|uncertain","risk_level":"low|medium|high","confidence":0.95,"risk_tags":[],"reason":"简明中文审核理由"}`,
 	},
 }
 
@@ -102,13 +107,24 @@ func (r *AnthropicReviewer) ReviewVideo(ctx context.Context, input ReviewInput) 
 		encoded := base64.StdEncoding.EncodeToString(frame)
 		blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", encoded))
 	}
+	trigger := strings.TrimSpace(input.TriggerSource)
+	if trigger == "" {
+		trigger = "upload"
+	}
+	reportLine := ""
+	if strings.TrimSpace(input.ReportReason) != "" {
+		reportLine = fmt.Sprintf("\n用户举报/巡查摘要: %s", strings.TrimSpace(input.ReportReason))
+	}
 	promptText := fmt.Sprintf(
-		"请审核以下视频投稿：\n视频ID: %d\n分区: %s\n时长(秒): %.1f\n标题: %s\n简介: %s\n抽帧数: %d\n请给出 JSON 审核结果。",
+		"请审核以下视频投稿：\n视频ID: %d\n触发环节: %s\n分区: %s\n作者已发布稿件数: %d\n时长(秒): %.1f\n标题: %s\n简介: %s%s\n抽帧数: %d\n请给出 JSON 审核结果。",
 		input.VideoID,
+		trigger,
 		input.Category,
+		input.AuthorPublished,
 		float64(input.DurationMS)/1000.0,
 		input.Title,
 		input.Description,
+		reportLine,
 		len(input.Frames),
 	)
 	blocks = append(blocks, anthropic.NewTextBlock(promptText))
@@ -203,9 +219,20 @@ func parseModerationResponse(raw string) (ReviewResult, error) {
 		return ReviewResult{}, fmt.Errorf("decode moderation json: %w", err)
 	}
 	res.Decision = strings.ToLower(strings.TrimSpace(res.Decision))
+	res.RiskLevel = strings.ToLower(strings.TrimSpace(res.RiskLevel))
 	res.Reason = strings.TrimSpace(res.Reason)
 	if res.Decision != "approved" && res.Decision != "rejected" && res.Decision != "uncertain" {
 		return ReviewResult{}, fmt.Errorf("invalid moderation decision: %q", res.Decision)
+	}
+	if res.RiskLevel != "low" && res.RiskLevel != "medium" && res.RiskLevel != "high" {
+		switch res.Decision {
+		case "rejected":
+			res.RiskLevel = "high"
+		case "uncertain":
+			res.RiskLevel = "medium"
+		default:
+			res.RiskLevel = "low"
+		}
 	}
 	if math.IsNaN(res.Confidence) || math.IsInf(res.Confidence, 0) || res.Confidence < 0 || res.Confidence > 1 {
 		return ReviewResult{}, fmt.Errorf("invalid moderation confidence: %v", res.Confidence)

@@ -44,6 +44,11 @@ func TestParseModerationResponse(t *testing.T) {
 			wantDec: "approved",
 		},
 		{
+			name:    "graded risk json",
+			raw:     `{"decision":"uncertain","risk_level":"medium","confidence":0.65,"risk_tags":["疑似擦边"],"reason":"需人工复审"}`,
+			wantDec: "uncertain",
+		},
+		{
 			name:    "fenced json",
 			raw:     "```json\n{\"decision\":\"rejected\",\"confidence\":0.91,\"reason\":\"违规广告\"}\n```",
 			wantDec: "rejected",

@@ -106,6 +106,7 @@ func LoadConfig() *model.Config {
 	v.SetDefault("server.cookie_same_site", "lax")
 	v.SetDefault("ai_review.enabled", false)
 	v.SetDefault("ai_review.model", "claude-sonnet-4-5")
+	v.SetDefault("ai_review.rule_version", "v1")
 	v.SetDefault("ai_review.workers", 2)
 	v.SetDefault("ai_review.max_frames", 6)
 	v.SetDefault("ai_review.timeout_seconds", 30)
@@ -113,6 +114,11 @@ func LoadConfig() *model.Config {
 	v.SetDefault("ai_review.max_retries", 3)
 	v.SetDefault("ai_review.pass_confidence", 0.90)
 	v.SetDefault("ai_review.reject_confidence", 0.85)
+	v.SetDefault("ai_review.sweep_interval_seconds", 30)
+	v.SetDefault("ai_review.pending_after_seconds", 30)
+	v.SetDefault("ai_review.failed_retry_seconds", 300)
+	v.SetDefault("ai_review.rescan_published_enabled", false)
+	v.SetDefault("ai_review.new_author_review_count", 0)
 	err := v.ReadInConfig()
 	if err != nil {
 		panic(fmt.Errorf("fatal error config file: %w", err))
@@ -204,6 +210,23 @@ func AIReviewSettings() model.AIReviewConfig {
 	if v := firstNonEmptyEnv("AI_REVIEW_FALLBACK_MODEL", "FALLBACK_MODEL"); v != "" {
 		c.FallbackModel = v
 	}
+	if v := strings.TrimSpace(os.Getenv("AI_REVIEW_RULE_VERSION")); v != "" {
+		c.RuleVersion = v
+	}
+	if c.RuleVersion == "" {
+		c.RuleVersion = "v1"
+	}
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("AI_REVIEW_RESCAN_PUBLISHED"))); raw != "" {
+		c.RescanPublishedEnabled = raw == "1" || raw == "true" || raw == "yes"
+	}
+	if raw := strings.TrimSpace(os.Getenv("AI_REVIEW_SENSITIVE_CATEGORIES")); raw != "" {
+		c.SensitiveCategories = nil
+		for _, part := range strings.Split(raw, ",") {
+			if s := strings.TrimSpace(part); s != "" {
+				c.SensitiveCategories = append(c.SensitiveCategories, s)
+			}
+		}
+	}
 	if c.Model == "" {
 		c.Model = "claude-sonnet-4-5"
 	}
@@ -228,8 +251,29 @@ func AIReviewSettings() model.AIReviewConfig {
 	if c.RejectConfidence <= 0 || c.RejectConfidence > 1 {
 		c.RejectConfidence = 0.85
 	}
+	if c.SweepIntervalSeconds <= 0 {
+		c.SweepIntervalSeconds = 30
+	}
+	if c.PendingAfterSeconds < 0 {
+		c.PendingAfterSeconds = 0
+	}
+	if raw := strings.TrimSpace(os.Getenv("AI_REVIEW_PENDING_AFTER_SECONDS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			c.PendingAfterSeconds = n
+		}
+	}
+	if c.FailedRetrySeconds <= 0 {
+		c.FailedRetrySeconds = 300
+	}
 	c.Workers = envPositiveInt("AI_REVIEW_WORKERS", c.Workers)
 	c.MaxFrames = envPositiveInt("AI_REVIEW_MAX_FRAMES", c.MaxFrames)
 	c.TimeoutSeconds = envPositiveInt("AI_REVIEW_TIMEOUT_SECONDS", c.TimeoutSeconds)
+	c.SweepIntervalSeconds = envPositiveInt("AI_REVIEW_SWEEP_INTERVAL_SECONDS", c.SweepIntervalSeconds)
+	c.FailedRetrySeconds = envPositiveInt("AI_REVIEW_FAILED_RETRY_SECONDS", c.FailedRetrySeconds)
+	if raw := strings.TrimSpace(os.Getenv("AI_REVIEW_NEW_AUTHOR_VIDEOS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			c.NewAuthorReviewCount = n
+		}
+	}
 	return c
 }

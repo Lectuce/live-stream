@@ -40,7 +40,15 @@ func ReviewVideo(ctx context.Context, id, reviewerID uint64, req model.ReviewVid
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrVideoNotFound
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	_ = repo.RecordHumanReviewSample(ctx, id, req)
+	return nil
+}
+
+func ListAIReviewSamples(ctx context.Context, overridesOnly bool, beforeID uint64, limit int) ([]model.AIReviewFeedbackSample, error) {
+	return repo.ListAIReviewSamples(ctx, overridesOnly, beforeID, limit)
 }
 
 func ListReviewVideos(ctx context.Context, status string, beforeID uint64, limit int) (*model.ReviewVideoPage, error) {
