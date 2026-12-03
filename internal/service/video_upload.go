@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"live-stream/internal/config"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
 )
@@ -128,7 +129,16 @@ func AttachVideoUpload(ctx context.Context, id, ownerID uint64, filename string,
 	if os.Getenv("VIDEO_UPLOAD_AUTO_APPROVE") == "1" {
 		audit = "approved"
 	}
-	rows, err := repo.AttachVideoMedia(ctx, id, ownerID, filename, fmt.Sprintf("/api/v1/videos/%d/media", id), duration, audit)
+	playURL := fmt.Sprintf("/api/v1/videos/%d/media", id)
+	var (
+		rows int64
+		err  error
+	)
+	if audit == "pending" && config.AIReviewSettings().Enabled {
+		rows, err = repo.AttachVideoMediaAndEnqueueAIReview(ctx, id, ownerID, filename, playURL, duration, audit)
+	} else {
+		rows, err = repo.AttachVideoMedia(ctx, id, ownerID, filename, playURL, duration, audit)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -136,5 +146,5 @@ func AttachVideoUpload(ctx context.Context, id, ownerID uint64, filename string,
 		return nil, ErrVideoNotReady
 	}
 	// No fallible follow-up read after commit: callers may delete the file on error.
-	return &model.Video{VideoID: id, OwnerID: ownerID, DurationMS: duration, PlayURL: fmt.Sprintf("/api/v1/videos/%d/media", id), ProcessStatus: "ready", PublishStatus: "draft", AuditStatus: audit}, nil
+	return &model.Video{VideoID: id, OwnerID: ownerID, DurationMS: duration, PlayURL: playURL, ProcessStatus: "ready", PublishStatus: "draft", AuditStatus: audit}, nil
 }

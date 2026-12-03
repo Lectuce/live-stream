@@ -120,7 +120,7 @@ export interface OwnerVideo extends Video { has_media: boolean; audit_reason: st
 export interface ReviewVideo extends OwnerVideo { owner_username: string; }
 export interface ReviewRecord {
   review_id: string; content_version: string; reviewer_id: string;
-  reviewer_type: string; decision: 'approved' | 'rejected'; reason: string; created_at: string;
+  reviewer_type: string; decision: 'approved' | 'rejected' | 'needs_human'; reason: string; created_at: string;
 }
 export interface ReviewDetail extends ReviewVideo { reviews: ReviewRecord[]; }
 export interface ReviewPage { items: ReviewVideo[]; has_more: boolean; next_cursor: string; }

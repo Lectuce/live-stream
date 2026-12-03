@@ -16,6 +16,11 @@ func CreateVideo(ctx context.Context, video *model.Video) error {
 
 // Serialize metadata edits with publishing, uploading and deleting the same row.
 func MutateOwnerVideo(ctx context.Context, id, ownerID uint64, mutate func(*model.Video) error) (*model.Video, error) {
+	return MutateOwnerVideoWithAIReview(ctx, id, ownerID, false, mutate)
+}
+
+// MutateOwnerVideoWithAIReview serializes owner edits and optionally enqueues an AI review job in the same transaction.
+func MutateOwnerVideoWithAIReview(ctx context.Context, id, ownerID uint64, enqueueAI bool, mutate func(*model.Video) error) (*model.Video, error) {
 	var video model.Video
 	err := dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("video_id = ? AND owner_id = ?", id, ownerID).First(&video).Error; err != nil {
@@ -24,12 +29,18 @@ func MutateOwnerVideo(ctx context.Context, id, ownerID uint64, mutate func(*mode
 		if err := mutate(&video); err != nil {
 			return err
 		}
-		return tx.Model(&video).Updates(map[string]any{
+		if err := tx.Model(&video).Updates(map[string]any{
 			"category": video.Category,
 			"title":    video.Title, "description": video.Description, "audit_status": video.AuditStatus,
 			"publish_status": video.PublishStatus, "published_at": video.PublishedAt,
 			"content_version": video.ContentVersion, "audit_reason": video.AuditReason, "submitted_at": video.SubmittedAt,
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		if enqueueAI && video.ProcessStatus == "ready" && video.AuditStatus == "pending" && video.PublishStatus == "draft" && video.MediaFile != "" {
+			return EnqueueVideoAIReviewTx(tx, video.VideoID, video.ContentVersion)
+		}
+		return nil
 	})
 	return &video, err
 }
@@ -46,6 +57,39 @@ func AttachVideoMedia(ctx context.Context, id, ownerID uint64, filename, playURL
 		Updates(map[string]any{"media_file": filename, "play_url": playURL, "duration_ms": duration, "process_status": "ready", "audit_status": audit,
 			"content_version": gorm.Expr("content_version + 1"), "audit_reason": "", "submitted_at": time.Now()})
 	return result.RowsAffected, result.Error
+}
+
+// AttachVideoMediaAndEnqueueAIReview attaches draft media and enqueues an AI review job in one transaction.
+func AttachVideoMediaAndEnqueueAIReview(ctx context.Context, id, ownerID uint64, filename, playURL string, duration uint64, audit string) (int64, error) {
+	var rows int64
+	err := dao.SC.Db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var video model.Video
+		res := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("video_id = ? AND owner_id = ? AND publish_status = ? AND (media_file = '' OR media_file IS NULL)", id, ownerID, "draft").
+			Limit(1).Find(&video)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		nextVer := video.ContentVersion + 1
+		if err := tx.Model(&video).Updates(map[string]any{
+			"media_file": filename, "play_url": playURL, "duration_ms": duration,
+			"process_status": "ready", "audit_status": audit, "content_version": nextVer,
+			"audit_reason": "", "submitted_at": time.Now(),
+		}).Error; err != nil {
+			return err
+		}
+		if audit == "pending" {
+			if err := EnqueueVideoAIReviewTx(tx, id, nextVer); err != nil {
+				return err
+			}
+		}
+		rows = 1
+		return nil
+	})
+	return rows, err
 }
 
 func SelectVideo(ctx context.Context, videoID uint64) (*model.Video, error) {

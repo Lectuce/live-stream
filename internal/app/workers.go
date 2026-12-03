@@ -50,6 +50,9 @@ func (a *application) startWorkers(ctx context.Context) (<-chan struct{}, error)
 		a.realtimeCtrl = newRealtimeConsumerController()
 	}
 	a.realtimeCtrl.Start(ctx)
+	if config.AIReviewSettings().Enabled {
+		start("video ai review workers", func() error { service.StartVideoAIReviewWorkers(ctx); return nil })
+	}
 	contentDone := outbox.Start(ctx, config.GlobalConfig.Kafka.Brokers)
 	done := make(chan struct{})
 	go func() {

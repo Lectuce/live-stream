@@ -40,3 +40,28 @@ WHERE d.room_seq IS NULL OR d.room_seq = 0`
 	}
 	return nil
 }
+
+// migrateVideoReviewIndex upgrades the legacy 2-column unique index
+// (video_id, content_version) to (video_id, content_version, reviewer_type) so
+// both an AI pre-review/escalation record and a final human review can coexist
+// for the same draft version.
+func migrateVideoReviewIndex(db *gorm.DB) error {
+	var hasReviewerType int64
+	if err := db.Raw(`SELECT COUNT(*) FROM information_schema.STATISTICS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'video_reviews'
+		AND INDEX_NAME = 'idx_video_review_version' AND COLUMN_NAME = 'reviewer_type'`).Scan(&hasReviewerType).Error; err != nil {
+		return fmt.Errorf("inspect video_reviews index: %w", err)
+	}
+	if hasReviewerType > 0 {
+		return nil
+	}
+	if db.Migrator().HasIndex(&model.VideoReview{}, "idx_video_review_version") {
+		if err := db.Exec("DROP INDEX idx_video_review_version ON video_reviews").Error; err != nil {
+			return fmt.Errorf("drop legacy video_reviews index: %w", err)
+		}
+	}
+	if err := db.Exec("CREATE UNIQUE INDEX idx_video_review_version ON video_reviews (video_id, content_version, reviewer_type)").Error; err != nil {
+		return fmt.Errorf("create upgraded video_reviews index: %w", err)
+	}
+	return nil
+}

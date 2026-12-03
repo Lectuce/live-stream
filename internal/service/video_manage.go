@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"gorm.io/gorm"
+	"live-stream/internal/config"
 	"live-stream/internal/model"
 	"live-stream/internal/repo"
 	"os"
@@ -58,8 +59,10 @@ func editVideoMetadata(video *model.Video, req model.UpdateVideoRequest, autoApp
 }
 
 func EditVideo(ctx context.Context, id, ownerID uint64, req model.UpdateVideoRequest) (*model.OwnerVideo, error) {
-	video, err := repo.MutateOwnerVideo(ctx, id, ownerID, func(v *model.Video) error {
-		return editVideoMetadata(v, req, os.Getenv("VIDEO_UPLOAD_AUTO_APPROVE") == "1")
+	autoApprove := os.Getenv("VIDEO_UPLOAD_AUTO_APPROVE") == "1"
+	enqueueAI := config.AIReviewSettings().Enabled && !autoApprove
+	video, err := repo.MutateOwnerVideoWithAIReview(ctx, id, ownerID, enqueueAI, func(v *model.Video) error {
+		return editVideoMetadata(v, req, autoApprove)
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrVideoNotFound

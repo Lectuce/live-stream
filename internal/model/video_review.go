@@ -4,10 +4,10 @@ import "time"
 
 type VideoReview struct {
 	ReviewID       uint64    `json:"review_id,string" gorm:"primaryKey;autoIncrement"`
-	VideoID        uint64    `json:"video_id,string" gorm:"not null;uniqueIndex:idx_video_review_version"`
-	ContentVersion uint64    `json:"content_version,string" gorm:"not null;uniqueIndex:idx_video_review_version"`
+	VideoID        uint64    `json:"video_id,string" gorm:"not null;uniqueIndex:idx_video_review_version,priority:1"`
+	ContentVersion uint64    `json:"content_version,string" gorm:"not null;uniqueIndex:idx_video_review_version,priority:2"`
 	ReviewerID     uint64    `json:"reviewer_id,string" gorm:"not null;index"`
-	ReviewerType   string    `json:"reviewer_type" gorm:"size:20;not null"`
+	ReviewerType   string    `json:"reviewer_type" gorm:"size:20;not null;uniqueIndex:idx_video_review_version,priority:3"`
 	Decision       string    `json:"decision" gorm:"size:20;not null"`
 	Reason         string    `json:"reason" gorm:"size:1000"`
 	CreatedAt      time.Time `json:"created_at"`

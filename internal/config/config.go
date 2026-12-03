@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/viper"
 )
@@ -103,6 +104,15 @@ func LoadConfig() *model.Config {
 	v.SetDefault("diagnostics.danma_trace.room_id", 0)
 	v.SetDefault("server.cookie_secure", false)
 	v.SetDefault("server.cookie_same_site", "lax")
+	v.SetDefault("ai_review.enabled", false)
+	v.SetDefault("ai_review.model", "claude-sonnet-4-5")
+	v.SetDefault("ai_review.workers", 2)
+	v.SetDefault("ai_review.max_frames", 6)
+	v.SetDefault("ai_review.timeout_seconds", 30)
+	v.SetDefault("ai_review.poll_milliseconds", 1000)
+	v.SetDefault("ai_review.max_retries", 3)
+	v.SetDefault("ai_review.pass_confidence", 0.90)
+	v.SetDefault("ai_review.reject_confidence", 0.85)
 	err := v.ReadInConfig()
 	if err != nil {
 		panic(fmt.Errorf("fatal error config file: %w", err))
@@ -159,5 +169,67 @@ func ReplaySettings() model.ReplayConfig {
 	c.TimeoutMilliseconds = envPositiveInt("REPLAY_TIMEOUT_MS", c.TimeoutMilliseconds)
 	c.MaxMysqlInflight = envPositiveInt("REPLAY_MAX_MYSQL_INFLIGHT", c.MaxMysqlInflight)
 
+	return c
+}
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, key := range keys {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// AIReviewSettings merges config.yaml defaults with environment overrides,
+// matching agent-claude-code's API_KEY / BASE_URL / MODEL conventions as well as
+// AI_REVIEW_* and ANTHROPIC_* environment variables.
+func AIReviewSettings() model.AIReviewConfig {
+	var c model.AIReviewConfig
+	if GlobalConfig != nil {
+		c = GlobalConfig.AIReview
+	}
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("AI_REVIEW_ENABLED"))); raw != "" {
+		c.Enabled = raw == "1" || raw == "true" || raw == "yes"
+	}
+	if v := firstNonEmptyEnv("AI_REVIEW_API_KEY", "API_KEY", "ANTHROPIC_API_KEY"); v != "" {
+		c.APIKey = v
+	}
+	if v := firstNonEmptyEnv("AI_REVIEW_BASE_URL", "BASE_URL", "ANTHROPIC_BASE_URL"); v != "" {
+		c.BaseURL = v
+	}
+	if v := firstNonEmptyEnv("AI_REVIEW_MODEL", "MODEL"); v != "" {
+		c.Model = v
+	}
+	if v := firstNonEmptyEnv("AI_REVIEW_FALLBACK_MODEL", "FALLBACK_MODEL"); v != "" {
+		c.FallbackModel = v
+	}
+	if c.Model == "" {
+		c.Model = "claude-sonnet-4-5"
+	}
+	if c.Workers <= 0 {
+		c.Workers = 2
+	}
+	if c.MaxFrames <= 0 {
+		c.MaxFrames = 6
+	}
+	if c.TimeoutSeconds <= 0 {
+		c.TimeoutSeconds = 30
+	}
+	if c.PollMilliseconds <= 0 {
+		c.PollMilliseconds = 1000
+	}
+	if c.MaxRetries <= 0 {
+		c.MaxRetries = 3
+	}
+	if c.PassConfidence <= 0 || c.PassConfidence > 1 {
+		c.PassConfidence = 0.90
+	}
+	if c.RejectConfidence <= 0 || c.RejectConfidence > 1 {
+		c.RejectConfidence = 0.85
+	}
+	c.Workers = envPositiveInt("AI_REVIEW_WORKERS", c.Workers)
+	c.MaxFrames = envPositiveInt("AI_REVIEW_MAX_FRAMES", c.MaxFrames)
+	c.TimeoutSeconds = envPositiveInt("AI_REVIEW_TIMEOUT_SECONDS", c.TimeoutSeconds)
 	return c
 }

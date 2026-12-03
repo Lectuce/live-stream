@@ -7,7 +7,23 @@ type Config struct {
 	StreamList  StreamListConfig  `yaml:"stream_list" mapstructure:"stream_list"`
 	Server      ServerConfig      `yaml:"server" mapstructure:"server"`
 	Danmaku     DanmakuConfig     `yaml:"danmaku" mapstructure:"danmaku"`
+	AIReview    AIReviewConfig    `yaml:"ai_review" mapstructure:"ai_review"`
 	Diagnostics DiagnosticsConfig `yaml:"diagnostics" mapstructure:"diagnostics"`
+}
+
+type AIReviewConfig struct {
+	Enabled          bool    `yaml:"enabled" mapstructure:"enabled"`
+	APIKey           string  `yaml:"api_key" mapstructure:"api_key"`
+	BaseURL          string  `yaml:"base_url" mapstructure:"base_url"`
+	Model            string  `yaml:"model" mapstructure:"model"`
+	FallbackModel    string  `yaml:"fallback_model" mapstructure:"fallback_model"`
+	Workers          int     `yaml:"workers" mapstructure:"workers"`
+	MaxFrames        int     `yaml:"max_frames" mapstructure:"max_frames"`
+	TimeoutSeconds   int     `yaml:"timeout_seconds" mapstructure:"timeout_seconds"`
+	PollMilliseconds int     `yaml:"poll_milliseconds" mapstructure:"poll_milliseconds"`
+	MaxRetries       int     `yaml:"max_retries" mapstructure:"max_retries"`
+	PassConfidence   float64 `yaml:"pass_confidence" mapstructure:"pass_confidence"`
+	RejectConfidence float64 `yaml:"reject_confidence" mapstructure:"reject_confidence"`
 }
 
 type DiagnosticsConfig struct {
