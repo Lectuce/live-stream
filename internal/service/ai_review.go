@@ -65,6 +65,8 @@ func StartVideoAIReviewWorkers(ctx context.Context) {
 
 	workers := max(1, cfg.Workers)
 	pollInterval := time.Duration(max(200, cfg.PollMilliseconds)) * time.Millisecond
+	log.Printf("ai video review workers started: workers=%d model=%s fallback=%s base_url=%q has_key=%t max_frames=%d",
+		workers, cfg.Model, cfg.FallbackModel, cfg.BaseURL, reviewer != nil, cfg.MaxFrames)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -89,6 +91,13 @@ func runVideoAIReviewWorker(ctx context.Context, reviewer aireview.VideoReviewer
 		}
 
 		nextStatus, lastErr, retryAfter := processVideoReviewJobWithDeps(ctx, job, reviewer, cfg, deps)
+		if lastErr != "" {
+			log.Printf("ai video review job id=%d video=%d ver=%d attempt=%d status=%s err=%s",
+				job.ID, job.TargetID, job.ContentVersion, job.Attempts, nextStatus, lastErr)
+		} else {
+			log.Printf("ai video review job id=%d video=%d ver=%d status=%s",
+				job.ID, job.TargetID, job.ContentVersion, nextStatus)
+		}
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if err := repo.FinishAIReviewJob(finishCtx, job, nextStatus, lastErr, retryAfter); err != nil {
 			log.Printf("finish ai review job %d error: %v", job.ID, err)
