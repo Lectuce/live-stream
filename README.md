@@ -78,7 +78,27 @@ flowchart TB
 
 ## 核心系统设计
 
-### 1. 多模态 AI 内容审核与人机协同闭环（`internal/aireview`、`internal/service/ai_review*.go`）
+### 1. 直播弹幕引擎与视频时间轴弹幕（`internal/ws`）
+
+- **直播共享环形缓冲与只读游标（`internal/ws/room_stream.go`）**：每个房间维护固定容量的环形批次缓存 `roomStream`，刷新时发布不可变快照 `streamView` 与预编码 RFC6455 帧 `wireGroup`；数千连接各自只持有读取游标，无锁消费同一份批次对象，避免广播扇出路径上按连接重复序列化。
+- **动态合批与分片 Reactor（`internal/ws/room_batcher.go`、`internal/ws/reactor.go`）**：按房间到达间隔（EWMA）自适应调整合批窗口，由分片 `shardReactor` 统一调度多连接写事件；慢连接配置队列字节与滞留时间上限，超时直接隔离摘除，热点过载场景下支持采样降级。
+- **点播视频弹幕时间轴**：视频播放页按播放时间窗口分段拉取弹幕并支持平滑渲染同步，右侧提供带时间戳的历史弹幕列表，支持点击列表条目直接跳转至对应视频播放时间点。
+
+### 2. 消息可靠性（实时/落库解耦 + 三级断线补拉）
+
+- **双消费组解耦（`internal/kafka`）**：实时弹幕 Topic 同时由持久化消费组与独立实时消费组（`-realtime`）消费。实时消费组旁路 MySQL 写入，专职房间点赞聚合与 Redis 状态推进，避免数据库抖动拖慢线上弹幕广播。
+- **同事务计数与位点推进（`internal/kafka/realtime_consumer.go`）**：高频直播点赞在实时消费者内按房间聚合成增量，先在同一数据库事务中原子更新房间点赞计数与 Kafka 分区检查点，再推进 Redis 计数与 Pub/Sub 广播，最后提交消费偏移量。
+- **三级断线补拉（`internal/service/danma.go`、`internal/dao/recent_danma.go`）**：按连续房间序号 `room_seq` 补拉漏收弹幕：
+  1. 命中本地短 TTL Singleflight 页缓存（`replayPageCache`，键含房间变更 epoch，广播/审核实时失效）；
+  2. 优先读取 Redis `ZSet` 最近弹幕窗口；
+  3. 窗口外数据通过带并发信号量上限的 MySQL 槽位回查兜底。
+
+### 3. Feed 流（快照防抖动 + Outbox 关注动态）
+
+- **有界候选快照分页（`internal/service/video_discovery.go`、`internal/service/live_feed.go`）**：热门与推荐流生成带 UUID 标识的有界候选快照（如 500 条），客户端凭 Base64 游标向后翻页并在明细装配时二次过滤已下架或已关播内容，消除热榜实时变化导致的翻页重复与漏项；首页入口接入短 TTL Singleflight 缓存（`internal/service/page_cache.go`）。
+- **关注流事务 Outbox 投递（`internal/outbox/worker.go`、`internal/service/following_feed.go`）**：发布视频、图文或确认开播时，业务写入与 `outbox_events` 在同一 MySQL 事务提交；Outbox Worker 轮询投递至 Kafka `content-events`，下游消费者幂等投影至 `feed_events`。
+
+### 4. 多模态 AI 内容审核与人机协同闭环（`internal/aireview`、`internal/service/ai_review*.go`）
 
 平台内置独立后台 Worker Pool（`ai_review_jobs` 任务表驱动）与 Sweeper 巡查调度器，构建「**本地规则拦截 → 多模态大模型分级裁决 → 置信度兜底转人工 → 举报复审与历史回扫**」的审核闭环：
 
@@ -96,26 +116,6 @@ flowchart TB
 4. **事务并发安全与全周期巡查**
    - **状态三态正交 + 版本号防旧审单**：视频拆分为 `process_status`、`audit_status`、`publish_status`；作者修改内容会递增 `content_version`，无论 AI 还是管理员审单都在 `SELECT ... FOR UPDATE` 行锁事务内校验 `content_version` 与前置状态，彻底拦截过期审单覆盖最新内容。
    - **主动巡查与举报协同**：用户举报已发布视频、动态或评论时自动入队 AI 复审并向举报单批注 `[AI复审低风险]` / `[AI复审标红]`；Sweeper 定期打捞超时未审项，并支持开启 `rescan_published_enabled` 或通过管理后台（`POST /api/v1/admin/videos/rescan`）按新 `rule_version` 重扫存量内容。
-
-### 2. 直播弹幕引擎与视频时间轴弹幕（`internal/ws`）
-
-- **直播共享环形缓冲与只读游标（`internal/ws/room_stream.go`）**：每个房间维护固定容量的环形批次缓存 `roomStream`，刷新时发布不可变快照 `streamView` 与预编码 RFC6455 帧 `wireGroup`；数千连接各自只持有读取游标，无锁消费同一份批次对象，避免广播扇出路径上按连接重复序列化。
-- **动态合批与分片 Reactor（`internal/ws/room_batcher.go`、`internal/ws/reactor.go`）**：按房间到达间隔（EWMA）自适应调整合批窗口，由分片 `shardReactor` 统一调度多连接写事件；慢连接配置队列字节与滞留时间上限，超时直接隔离摘除，热点过载场景下支持采样降级。
-- **点播视频弹幕时间轴**：视频播放页按播放时间窗口分段拉取弹幕并支持平滑渲染同步，右侧提供带时间戳的历史弹幕列表，支持点击列表条目直接跳转至对应视频播放时间点。
-
-### 3. 消息可靠性（实时/落库解耦 + 三级断线补拉）
-
-- **双消费组解耦（`internal/kafka`）**：实时弹幕 Topic 同时由持久化消费组与独立实时消费组（`-realtime`）消费。实时消费组旁路 MySQL 写入，专职房间点赞聚合与 Redis 状态推进，避免数据库抖动拖慢线上弹幕广播。
-- **同事务计数与位点推进（`internal/kafka/realtime_consumer.go`）**：高频直播点赞在实时消费者内按房间聚合成增量，先在同一数据库事务中原子更新房间点赞计数与 Kafka 分区检查点，再推进 Redis 计数与 Pub/Sub 广播，最后提交消费偏移量。
-- **三级断线补拉（`internal/service/danma.go`、`internal/dao/recent_danma.go`）**：按连续房间序号 `room_seq` 补拉漏收弹幕：
-  1. 命中本地短 TTL Singleflight 页缓存（`replayPageCache`，键含房间变更 epoch，广播/审核实时失效）；
-  2. 优先读取 Redis `ZSet` 最近弹幕窗口；
-  3. 窗口外数据通过带并发信号量上限的 MySQL 槽位回查兜底。
-
-### 4. Feed 流（快照防抖动 + Outbox 关注动态）
-
-- **有界候选快照分页（`internal/service/video_discovery.go`、`internal/service/live_feed.go`）**：热门与推荐流生成带 UUID 标识的有界候选快照（如 500 条），客户端凭 Base64 游标向后翻页并在明细装配时二次过滤已下架或已关播内容，消除热榜实时变化导致的翻页重复与漏项；首页入口接入短 TTL Singleflight 缓存（`internal/service/page_cache.go`）。
-- **关注流事务 Outbox 投递（`internal/outbox/worker.go`、`internal/service/following_feed.go`）**：发布视频、图文或确认开播时，业务写入与 `outbox_events` 在同一 MySQL 事务提交；Outbox Worker 轮询投递至 Kafka `content-events`，下游消费者幂等投影至 `feed_events`。
 
 ### 5. 社区互动（防重批写 + 本地分片限流）
 
