@@ -1,4 +1,4 @@
-# Live Stream — 直播互动与视频社区平台
+# LiveNex — 直播互动与视频社区平台
 
 面向直播互动与视频内容分享场景，基于 **Go、Gin、WebSocket、Kafka、Redis、MySQL、Anthropic Go SDK** 与 **React 19** 构建的全栈视频与直播社区平台。系统涵盖实时弹幕与连续点赞、多路 Feed 流分发、视频投稿与自定义/抽帧封面、**多模态 AI 内容审核与人机协同治理**、真实推流直播（SRS + RTMP/HLS）、图文动态及两级评论社区互动。
 
